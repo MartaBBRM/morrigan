@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from functools import partial
 from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 
 from morrigan._errors import InvalidFileError
 from morrigan._files import (
+    add_up,
     amount,
     begins_inside,
     beyond_the_data,
     count_packed,
-    four_to_a_byte,
+    four_weights,
     opened,
     pieces,
     refuse_unused,
@@ -71,7 +73,7 @@ class _Part(NamedTuple):
     """A range of places in a block, and how to count the weights in the bytes there."""
 
     places: range
-    weights_in: Callable[[Counter[int], str], Weights]
+    weights_of: Callable[[int, str], Weights]
 
 
 class _Blocks(NamedTuple):
@@ -82,32 +84,17 @@ class _Blocks(NamedTuple):
     parts: tuple[_Part, ...]
 
 
-def _trits(seen: Counter[int], digits: int) -> Weights:
-    """Count the weights in tallied bytes that each hold `digits` weights in base 3.
+def _trits(byte: int, _name: str, *, digits: int) -> Weights:
+    """Give the `digits` weights a byte holds in base 3.
 
     llama.cpp stores the weights, plus one, as the digits of a number below 243, the
     first one most significant, scaled to a byte. It reads digit n back as
     (byte * 3**n mod 256) * 3 // 256, which gives a digit for any byte, so no byte is
-    refused. A byte of four weights holds a fifth digit that is no weight, and is left
-    out.
+    refused, and the name of the tensor, which every way of reading a byte is given for
+    its messages, goes unused. A byte of four weights holds a fifth digit that is no
+    weight, and is left out.
     """
-    plus = zeros = minus = 0
-    for byte, times in seen.items():
-        weights = Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
-        plus += weights.plus * times
-        zeros += weights.zeros * times
-        minus += weights.minus * times
-    return Weights(plus=plus, zeros=zeros, minus=minus)
-
-
-def _five_trits(seen: Counter[int], _name: str) -> Weights:
-    """Count the weights in tallied bytes that each hold five weights in base 3."""
-    return _trits(seen, 5)
-
-
-def _four_trits(seen: Counter[int], _name: str) -> Weights:
-    """Count the weights in tallied bytes that each hold four weights in base 3."""
-    return _trits(seen, 4)
+    return Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
 
 
 # Each block ends with its scale, a 16-bit float. TQ2_0 keeps 256 weights in 66 bytes: 64
@@ -116,16 +103,22 @@ def _four_trits(seen: Counter[int], _name: str) -> Weights:
 # of four. The weights of a byte are spread over its part of the block, which changes no
 # count.
 _BLOCKS = {
-    _TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_to_a_byte),)),
+    _TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_weights),)),
     _TQ1_0: _Blocks(
         weights=256,
         size=54,
-        parts=(_Part(range(48), _five_trits), _Part(range(48, 52), _four_trits)),
+        parts=(
+            _Part(range(48), partial(_trits, digits=5)),
+            _Part(range(48, 52), partial(_trits, digits=4)),
+        ),
     ),
     _PTQ1_0: _Blocks(
         weights=128,
         size=28,
-        parts=(_Part(range(24), _five_trits), _Part(range(24, 26), _four_trits)),
+        parts=(
+            _Part(range(24), partial(_trits, digits=5)),
+            _Part(range(24, 26), partial(_trits, digits=4)),
+        ),
     ),
 }
 
@@ -450,6 +443,6 @@ def _count(file: BinaryIO, start: int, tensor: _Tensor) -> Weights:
             for place in part.places:
                 tallied.update(piece[place :: blocks.size])
     return sum(
-        (part.weights_in(tallied, tensor.name) for part, tallied in tallies.items()),
+        (add_up(tallied, part.weights_of, tensor.name) for part, tallied in tallies.items()),
         Weights(plus=0, zeros=0, minus=0),
     )

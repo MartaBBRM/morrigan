@@ -12,7 +12,7 @@ from morrigan._errors import InvalidFileError, NotTernaryError
 from morrigan._weights import Weights
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 # Opening with this flag does not wait for a writer to come to a named pipe. Windows has
 # no such flag, and its named pipes do not live among the files.
@@ -117,23 +117,32 @@ def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:
 
 def count_packed(file: BinaryIO, begin: int, length: int, name: str) -> Weights:
     """Count the weights in `length` bytes of `file` from `begin`, four to a byte."""
-    return four_to_a_byte(tally(file, begin, length, name), name)
+    return add_up(tally(file, begin, length, name), four_weights, name)
 
 
-def four_to_a_byte(seen: Counter[int], name: str) -> Weights:
-    """Add up the weights of tallied bytes that hold four weights each, 2 bits apiece.
+def add_up(seen: Counter[int], weights_of: Callable[[int, str], Weights], name: str) -> Weights:
+    """Add up the weights of tallied bytes, given the weights of one byte.
 
-    The weights of at most 256 different bytes are worked out, however large the tensor.
-    Which weight sits in which 2 bits does not change the count.
+    The weights of at most 256 different bytes are worked out, however large the tensor;
+    `name` is the tensor they belong to, for `weights_of` to name in a message.
     """
     plus = zeros = minus = 0
     for byte, times in seen.items():
-        codes = [(byte >> shift) & _TWO_BITS for shift in (0, 2, 4, 6)]
-        if _TWO_BITS in codes:
-            msg = f"tensor {shown(name)} has a byte {byte:#010b} that does not hold four weights"
-            raise NotTernaryError(msg)
-        weights = Weights.of(code - 1 for code in codes)
+        weights = weights_of(byte, name)
         plus += weights.plus * times
         zeros += weights.zeros * times
         minus += weights.minus * times
     return Weights(plus=plus, zeros=zeros, minus=minus)
+
+
+def four_weights(byte: int, name: str) -> Weights:
+    """Give the four weights of a byte, 2 bits apiece, each stored plus one.
+
+    Which weight sits in which 2 bits does not change the count. A byte with both bits of
+    a weight set holds no four weights, and is refused.
+    """
+    codes = [(byte >> shift) & _TWO_BITS for shift in (0, 2, 4, 6)]
+    if _TWO_BITS in codes:
+        msg = f"tensor {shown(name)} has a byte {byte:#010b} that does not hold four weights"
+        raise NotTernaryError(msg)
+    return Weights.of(code - 1 for code in codes)

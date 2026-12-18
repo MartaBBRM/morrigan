@@ -80,8 +80,8 @@ def _tq2_0(packed: bytes) -> bytes:
     )
 
 
-def _five_trits(weights: Sequence[int]) -> int:
-    """Pack up to five weights into a byte as llama.cpp does.
+def _packed_trits(weights: Sequence[int]) -> int:
+    """Pack up to five weights into a byte as llama.cpp does, in TQ1_0 and PTQ1_0 alike.
 
     The weights, stored plus one, are the digits of a number in base 3, the first one
     most significant; fewer than five are shifted up to the most significant digits.
@@ -96,7 +96,8 @@ def _five_trits(weights: Sequence[int]) -> int:
 
 
 def _trit_blocks(weights: Sequence[int], stages: Sequence[int], fours: int) -> bytes:
-    """Put weights in blocks of TQ1_0 or PTQ1_0, as quantize_row_tq1_0_ref does.
+    """Put weights in blocks of TQ1_0 or PTQ1_0, as llama.cpp's quantize_row_tq1_0_ref and
+    quantize_row_ptq1_0_ref do.
 
     In each stage of `stage` bytes, byte m holds weights m, m + stage, ... m + 4 * stage
     of the stage's 5 * stage weights. The last `4 * fours` weights take `fours` bytes, four
@@ -109,8 +110,8 @@ def _trit_blocks(weights: Sequence[int], stages: Sequence[int], fours: int) -> b
         packed = []
         for stage in stages:
             part, block = block[: 5 * stage], block[5 * stage :]
-            packed += [_five_trits(part[m::stage]) for m in range(stage)]
-        packed += [_five_trits(block[h::fours]) for h in range(fours)]
+            packed += [_packed_trits(part[m::stage]) for m in range(stage)]
+        packed += [_packed_trits(block[h::fours]) for h in range(fours)]
         blocks += bytes(packed) + bytes([_NOT_WEIGHTS]) * 2
     return blocks
 
