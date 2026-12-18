@@ -157,8 +157,6 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
     ):
         msg = "the header's __metadata__ is not an object of text"
         raise InvalidFileError(msg)
-    for value in metadata.values():
-        _refuse_lone_surrogates(value)
     return header
 
 
@@ -186,7 +184,8 @@ def _header_text(file: BinaryIO) -> str:
 
 def _parse(text: str) -> dict[str, object]:
     """Parse the header's JSON, once its first character and its nesting fit the format."""
-    # The format allows spaces after the header to pad it, but nothing before it.
+    # The format pads the header with spaces after it, and nothing may come before it;
+    # json also lets other whitespace, such as newlines, through at the end.
     if not text.startswith("{"):
         msg = "the header does not begin with {"
         raise InvalidFileError(msg)
@@ -253,7 +252,10 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Build a JSON object, refusing a name given twice: the last would hide the first."""
     built: dict[str, object] = {}
     for name, value in pairs:
+        # Every object passes through here, so here every name and every text is checked.
         _refuse_lone_surrogates(name)
+        if isinstance(value, str):
+            _refuse_lone_surrogates(value)
         if name in built:
             msg = f"the header names {_shown(name)} twice"
             raise InvalidFileError(msg)

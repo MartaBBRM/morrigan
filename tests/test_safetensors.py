@@ -129,10 +129,6 @@ def test_every_packed_weight_is_counted_once(weights: list[int]) -> None:
         assert read_safetensors(path) == {"layer": Weights.of(weights)}
 
 
-# Lone surrogates were looked for only in names and in metadata values.
-_ONLY_CHECKED_IN_NAMES = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
-
-
 class TestDamagedFiles:
     @pytest.mark.parametrize(
         ("content", "message"),
@@ -320,14 +316,12 @@ class TestDamagedFiles:
             ),
             pytest.param(
                 b'{"layer": {"dtype": "\\ud800", "shape": [1], "data_offsets": [0, 1]}}',
-                marks=_ONLY_CHECKED_IN_NAMES,
             ),
             pytest.param(
                 (
                     b'{"layer": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1], '
                     b'"note": "\\udfff"}}'
                 ),
-                marks=_ONLY_CHECKED_IN_NAMES,
             ),
         ],
         ids=["in a name", "in metadata", "in a dtype", "in another field"],
