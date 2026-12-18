@@ -223,8 +223,9 @@ tensors, the embeddings among them, and a model unlike BitNet b1.58 2B4T:
 
 The file holds these weights in PTQ1_0 in 411,271,168 bytes. The whole file is 429,183,456
 bytes, the 0.43 GB the whitepaper gives for the language model: the rest is 6,913,280
-bytes of tensors that are not ternary, such as norms, and a header of 10,998,978 bytes
-that holds the vocabulary among other things.
+bytes of tensors that are not ternary, such as norms, a header of 10,998,978 bytes that
+holds the vocabulary among other things, and 30 bytes of padding that start the data at a
+multiple of 32.
 
 About a third of the weights are zeros, and every tensor is close to that, from 32.3% to
 32.8%, where BitNet b1.58 2B4T has 42.2% overall and 36% to 60% by tensor. PrismML's
