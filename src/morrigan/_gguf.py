@@ -57,12 +57,16 @@ _SMALLEST_TEXT = 8
 _SMALLEST_ENTRY = 8 + 1 + 4 + 1
 _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 
-# Tensor types, by the number ggml gives them. TQ1_0, TQ2_0 and PTQ1_0 are llama.cpp's;
-# I2_S is bitnet.cpp's, in its own copy of ggml, and llama.cpp leaves 36 unused. Programs
-# that copy ggml give numbers from 37 on their own types, so such a number can mean one
-# type in one program and another in the next, and those tensors are left out with the
-# rest. PTQ1_0 is the exception: llama.cpp gave it 143, far above the numbers the copies
-# in bitnet.cpp and VibeASR.cpp use, which stop at 42 and 39.
+# Tensor types, by the number ggml gives them. TQ1_0, TQ2_0 and PTQ1_0 are llama.cpp's.
+# I2_S is 36 in bitnet.cpp's copy of ggml and in ik_llama.cpp's; llama.cpp gave 36 to
+# IQ4_NL_4_4 and has since taken it out of files. Copies of ggml, and llama.cpp itself
+# over time, give numbers from 37 on to different types, so those tensors are left out
+# with the rest. 143 is PTQ1_0 in llama.cpp (5dc06f6), in PrismML's copy, where the type
+# comes from (751851b), and in today's ik_llama.cpp (af9a0650). But from September
+# to October 2024 ik_llama.cpp gave 143 to IQ1_TN (4a5d5e20, dropped in 4b35340f), a
+# ternary type of 256 weights in 54 bytes. Such a tensor is read as PTQ1_0: a large one
+# takes fewer bytes than PTQ1_0 needs and is refused, but a small one can fit in the
+# padding before the next tensor and is then counted in the wrong layout.
 _TQ1_0 = 34
 _TQ2_0 = 35
 _I2_S = 36
@@ -140,7 +144,9 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
     byte in a different order on different machines; for counting them, which ones they
     are does not matter. Other tensors, such as embeddings and norms, are left out, and
     so are types that other programs number differently, among them bitnet.cpp's TL1
-    and TL2.
+    and TL2. Type 143 is read as PTQ1_0, though for a few weeks in 2024 ik_llama.cpp gave
+    it to another type, IQ1_TN: a small tensor of that type is counted in the wrong
+    layout.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
     InvalidFileError, and a byte that does not hold four weights raises NotTernaryError.
@@ -401,7 +407,9 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
     are known, so the next tensor must begin right after them, padding aside, and they
     must lie inside the data: otherwise two tensors would share weights, or some bytes
     would belong to none. The size of other tensors depends on types Morrigan does not
-    read, so after them only the order is checked.
+    read, so after them only the order is checked. Bytes after the last tensor are not
+    checked either: llama.cpp reads only the bytes the tensors take, and the last tensor
+    may be of a type whose size Morrigan does not know.
     """
     if tensors:
         refuse_unused(0, tensors[0].offset)

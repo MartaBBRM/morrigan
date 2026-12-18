@@ -186,8 +186,9 @@ from. It counts the tensors of four ternary types:
 
 - TQ2_0, llama.cpp's, and I2_S, bitnet.cpp's, keep each weight in 2 bits.
 - TQ1_0 and PTQ1_0, llama.cpp's, pack most weights five to a byte, as a number in base
-  3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. Any byte reads
-  as five digits, so none is refused, though only 243 of the 256 come out of llama.cpp.
+  3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. A byte of five
+  weights reads as five digits whatever its value, so none is refused, though llama.cpp
+  writes only 243 of the 256 values; a byte of four weights, only 81.
 
 The scales stored next to the weights are left out, along with every other tensor.
 
@@ -202,10 +203,16 @@ Microsoft also publishes BitNet b1.58 2B4T as a
 I2_S. `read_gguf` finds the same 210 tensors there, under other names, and the same counts
 as in the safetensors file, tensor by tensor.
 
-GGUF gives each type a number, and programs built on copies of llama.cpp's code use some
-of the numbers above 35 for different types. bitnet.cpp's TL1 and TL2, also ternary, are
-among them, so they are left out. I2_S is 36, a number llama.cpp leaves unused, and
-PTQ1_0 is 143, far above the numbers those copies use.
+GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
+llama.cpp itself over time, give some of the numbers above 35 to different types.
+bitnet.cpp's TL1 and TL2, also ternary, are among them, so they are left out. I2_S is 36
+in bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
+gave 36 to a type it has since taken out of files. PTQ1_0 is 143 in llama.cpp, in
+[PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy, where the type comes from, and in
+ik_llama.cpp today. In the autumn of 2024, though, ik_llama.cpp gave 143 to IQ1_TN, a
+ternary type it has since dropped. Morrigan reads such a tensor as PTQ1_0: a large one is
+refused, as it takes fewer bytes than PTQ1_0 needs, but a small one can fit in the padding
+before the next tensor and is then counted in the wrong layout.
 
 ## What Morrigan promises, and what it does not
 
