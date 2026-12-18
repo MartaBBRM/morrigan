@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import stat
-from collections import Counter
 from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
-from morrigan._errors import InvalidFileError, NotTernaryError
-from morrigan._weights import Weights
+from morrigan._errors import InvalidFileError
+from morrigan._files import four_to_a_byte, in_bytes, opened, shown, tally
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Mapping
+
+    from morrigan._weights import Weights
 
 # The safetensors format caps its header at 100 MB, so a larger size means a damaged file.
 _HEADER_LIMIT = 100_000_000
@@ -38,32 +38,10 @@ _BRACKETS_OF_A_HEADER = re.compile(r"\{(?:\{(?:\[\])*+\})*+\}")
 # about 300 MB for a header of 50 MB made of nothing but tiny strings.
 _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
 
-# Opening with this flag does not wait for a writer to come to a named pipe. Windows has
-# no such flag, and its named pipes do not live among the files.
-_WITHOUT_WAITING = getattr(os, "O_NONBLOCK", 0)
-
 # 2**64 - 1, the largest offset or size the format can hold, has 20 digits.
 _MOST_DIGITS = 20
 
-# Names longer than this are cut short in messages, so a damaged file cannot make one huge.
-_LONGEST_NAME = 80
-
-# Weights are read this many bytes at a time, so a large tensor never fills the memory.
-_CHUNK = 1 << 24
-
 _PACKED = "U8"
-
-# Each weight takes 2 bits and is stored plus one: 0, 1 and 2 stand for -1, 0 and 1, and
-# 3, both bits set, stands for no weight.
-_TWO_BITS = 0b11
-
-
-def _weights_in_byte(byte: int) -> Weights | None:
-    """Return the four weights packed in `byte`, or None if it holds something else."""
-    codes = [(byte >> shift) & _TWO_BITS for shift in (0, 2, 4, 6)]
-    if _TWO_BITS in codes:
-        return None
-    return Weights.of(code - 1 for code in codes)
 
 
 def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
@@ -97,47 +75,22 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> import os; os.remove(file.name)
 
     """
-    # open() keeps the file binary on every system; the opener only adds the flag.
-    with open(path, "rb", opener=_without_waiting) as file:
-        opened = os.fstat(file.fileno())
-        if not stat.S_ISREG(opened.st_mode):
-            msg = "the path does not lead to a regular file"
-            raise InvalidFileError(msg)
+    with opened(path) as (file, file_size):
         header = _header(file)
         start = file.tell()
-        size = opened.st_size - start
+        size = file_size - start
         if size < 0:
             msg = "the file is shorter than its header"
             raise InvalidFileError(msg)
         tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
-            name: _count(file, start, tensor.place, name)
+            name: four_to_a_byte(
+                tally(file, start + tensor.place.start, len(tensor.place), name), name
+            )
             for name, tensor in tensors.items()
             if tensor.packed
         }
-
-
-def _without_waiting(path: str, flags: int) -> int:
-    """Open a file without waiting, so a named pipe with no writer is not waited on.
-
-    What was opened is checked afterwards, not what the path named a moment before, so
-    there is no gap in which the path could be swapped for a pipe. That gap cannot be
-    tested reliably, as it needs another process to win a race.
-    """
-    return os.open(path, flags | _WITHOUT_WAITING)
-
-
-def _bytes(count: int) -> str:
-    """Write a number of bytes for a message: 1 byte, 2 bytes."""
-    return "1 byte" if count == 1 else f"{count} bytes"
-
-
-def _shown(name: str) -> str:
-    """Show a tensor's name in a message, cut short if it is long: names come from the file."""
-    if len(name) > _LONGEST_NAME:
-        return repr(name[:_LONGEST_NAME]) + "…"
-    return repr(name)
 
 
 class _Tensor(NamedTuple):
@@ -168,11 +121,11 @@ def _header_text(file: BinaryIO) -> str:
         raise InvalidFileError(msg)
     length = int.from_bytes(length_bytes, "little")
     if length > _HEADER_LIMIT:
-        msg = f"the header claims {_bytes(length)}, more than safetensors allows"
+        msg = f"the header claims {in_bytes(length)}, more than safetensors allows"
         raise InvalidFileError(msg)
     text = file.read(length)
     if len(text) < length:
-        msg = f"the header claims {_bytes(length)}, but the file ends after {_bytes(len(text))}"
+        msg = f"the header claims {in_bytes(length)}, but the file ends after {in_bytes(len(text))}"
         raise InvalidFileError(msg)
     try:
         # UTF-8, as safetensors requires, is what decode() reads by default.
@@ -259,7 +212,7 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
             if isinstance(item, str):
                 _refuse_lone_surrogates(item)
         if name in built:
-            msg = f"the header names {_shown(name)} twice"
+            msg = f"the header names {shown(name)} twice"
             raise InvalidFileError(msg)
         built[name] = value
     return built
@@ -268,35 +221,35 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _tensor(name: str, entry: object, size: int) -> _Tensor:
     """Check the description of one tensor and return where it lies."""
     if not isinstance(entry, dict):
-        msg = f"tensor {_shown(name)} is not described by a JSON object"
+        msg = f"tensor {shown(name)} is not described by a JSON object"
         raise InvalidFileError(msg)
     if "dtype" not in entry:
-        msg = f"tensor {_shown(name)} has no dtype"
+        msg = f"tensor {shown(name)} has no dtype"
         raise InvalidFileError(msg)
     if not isinstance(entry["dtype"], str):
-        msg = f"tensor {_shown(name)} has a dtype that is not text"
+        msg = f"tensor {shown(name)} has a dtype that is not text"
         raise InvalidFileError(msg)
     offsets = entry.get("data_offsets")
     if not _whole_numbers(offsets) or len(offsets) != 2:  # noqa: PLR2004
-        msg = f"tensor {_shown(name)} has no valid data_offsets"
+        msg = f"tensor {shown(name)} has no valid data_offsets"
         raise InvalidFileError(msg)
     begin, end = offsets
     # Offsets past the data stay out of the message: they can have any number of digits.
     if max(begin, end) > size:
-        msg = f"tensor {_shown(name)} reaches beyond the {_bytes(size)} of data"
+        msg = f"tensor {shown(name)} reaches beyond the {in_bytes(size)} of data"
         raise InvalidFileError(msg)
     if end < begin:
-        msg = f"tensor {_shown(name)} ends at byte {end}, before it begins at byte {begin}"
+        msg = f"tensor {shown(name)} ends at byte {end}, before it begins at byte {begin}"
         raise InvalidFileError(msg)
     shape = entry.get("shape")
     if not _whole_numbers(shape):
-        msg = f"tensor {_shown(name)} has no valid shape"
+        msg = f"tensor {shown(name)} has no valid shape"
         raise InvalidFileError(msg)
     # Only packed tensors are checked against their bytes: each other dtype has its own
     # size per element, and the format keeps adding dtypes.
     packed = entry["dtype"] == _PACKED
     if packed and not _takes(shape, end - begin):
-        msg = f"tensor {_shown(name)} has a byte count that does not match its shape"
+        msg = f"tensor {shown(name)} has a byte count that does not match its shape"
         raise InvalidFileError(msg)
     return _Tensor(packed=packed, place=range(begin, end))
 
@@ -335,7 +288,7 @@ def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:
     # them with the next one too, so comparing neighbours is enough.
     for (_, end, first), (begin, _, second) in pairwise(by_place):
         if begin < end:
-            msg = f"tensor {_shown(second)} begins at byte {begin}, inside tensor {_shown(first)}"
+            msg = f"tensor {shown(second)} begins at byte {begin}, inside tensor {shown(first)}"
             raise InvalidFileError(msg)
         _refuse_unused(end, begin)
     _refuse_unused(by_place[-1][1], size)
@@ -351,31 +304,3 @@ def _refuse_unused(begin: int, end: int) -> None:
 def _whole_numbers(value: object) -> TypeGuard[list[int]]:
     """Tell whether `value` is a JSON list of whole numbers of zero or more."""
     return isinstance(value, list) and all(type(item) is int and item >= 0 for item in value)
-
-
-def _count(file: BinaryIO, start: int, place: range, name: str) -> Weights:
-    """Count the weights packed in the bytes of one tensor, a piece at a time.
-
-    Each byte is tallied first, so the weights of at most 256 different bytes are
-    worked out, however large the tensor.
-    """
-    file.seek(start + place.start)
-    seen: Counter[int] = Counter()
-    left = len(place)
-    while left:
-        piece = file.read(min(left, _CHUNK))
-        if not piece:
-            msg = f"the file ended before tensor {_shown(name)} did"
-            raise InvalidFileError(msg)
-        seen.update(piece)
-        left -= len(piece)
-    plus = zeros = minus = 0
-    for byte, times in seen.items():
-        weights = _weights_in_byte(byte)
-        if weights is None:
-            msg = f"tensor {_shown(name)} has a byte {byte:#010b} that does not hold four weights"
-            raise NotTernaryError(msg)
-        plus += weights.plus * times
-        zeros += weights.zeros * times
-        minus += weights.minus * times
-    return Weights(plus=plus, zeros=zeros, minus=minus)

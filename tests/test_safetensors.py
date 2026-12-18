@@ -12,6 +12,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import morrigan._files
 import morrigan._safetensors
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_safetensors
 
@@ -104,7 +105,7 @@ class TestCounting:
     def test_reads_a_tensor_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(morrigan._safetensors, "_CHUNK", 2)  # noqa: SLF001
+        monkeypatch.setattr(morrigan._files, "CHUNK", 2)  # noqa: SLF001
         data = bytes([_ONE_ZERO_MINUS_ZERO] * 5)
         path = _write(tmp_path / "model.safetensors", {"layer": _packed([5], 0, 5)}, data)
 
