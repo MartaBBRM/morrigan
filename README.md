@@ -180,11 +180,11 @@ bits a weight, 41 in 65 bits about 1.5854.
 
 ## Why the name Morrigan?
 
-The Morrígan is a figure of Irish mythology, a goddess of war, fate and prophecy, often
-appearing as a crow. She is frequently a trio of sisters, named in different sources as
-Badb, Macha and Nemain, or Anand. Three figures in one, like the three values of a
-ternary weight; and prophecy, like the predictions of the networks that use them. She is
-still honoured in modern Celtic paganism, and the name is used here with respect.
+The Morrígan is a goddess of Irish mythology, of war, fate and prophecy, who often appears
+as a crow. She is frequently three sisters in one, named in different sources Badb, Macha
+and Nemain, or Anand. A ternary weight is three values in one, and the networks built from
+such weights make predictions; Morrigan counts what each of those predictions costs. The
+name is also a small personal tribute to her.
 
 ## Development
 
