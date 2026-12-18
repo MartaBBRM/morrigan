@@ -64,7 +64,7 @@ spend a little more, to be quick to unpack or to store a shared scale. Morrigan 
 the common ones and gives the exact size, the padding of a last, partial block included:
 
 ```python
->>> from morrigan import FIVE_PER_BYTE, FLOAT16, PTQ1_0, TQ1_0, TQ2_0, TWO_BITS
+>>> from morrigan import FIVE_PER_BYTE, FLOAT16, PQ2_0, PTQ1_0, Q2_0, TQ1_0, TQ2_0, TWO_BITS
 >>> layer.bits(FLOAT16) // 8
 33554432
 >>> layer.bits(TWO_BITS) // 8
@@ -91,6 +91,8 @@ the smallest k with 2**k ≥ 3**count.
 | `FIVE_PER_BYTE` | 1.6 | five weights as one base-3 number: 3**5 = 243 fits in 256 |
 | `TQ1_0` | 1.6875 | GGUF type: 256 weights in 54 bytes, a 16-bit scale included |
 | `PTQ1_0` | 1.75 | GGUF type: 128 weights in 28 bytes, a 16-bit scale included |
+| `Q2_0` | 2.25 | GGUF type: a 16-bit scale and 64 weights at 2 bits, 18 bytes |
+| `PQ2_0` | 2.125 | GGUF type: a 16-bit scale and 128 weights at 2 bits, 34 bytes |
 | `TQ2_0` | 2.0625 | GGUF type: 256 weights at 2 bits and a 16-bit scale, 66 bytes |
 | `INT8`, `FLOAT16`, `FLOAT32` | 8, 16, 32 | one ordinary number a weight |
 
@@ -185,9 +187,12 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 ## GGUF files
 
 `read_gguf` does the same for a GGUF file, the format llama.cpp and bitnet.cpp run models
-from. It counts the tensors of four ternary types:
+from. It counts the tensors of six types that hold ternary weights:
 
 - TQ2_0, llama.cpp's, and I2_S, bitnet.cpp's, keep each weight in 2 bits.
+- Q2_0, llama.cpp's, and PQ2_0, PrismML's, keep each weight in 2 bits too, in blocks of
+  64 and 128 weights. Their fourth code stands for 2: a tensor that uses it is not
+  ternary, and raises `NotTernaryError`.
 - TQ1_0 and PTQ1_0, llama.cpp's, pack most weights five to a byte, as a number in base
   3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. A byte of five
   weights reads as five digits whatever its value, so none is refused, though llama.cpp
@@ -207,8 +212,9 @@ I2_S. `read_gguf` finds the same 210 tensors there, under other names, and the s
 as in the safetensors file, tensor by tensor.
 
 PrismML publishes [Ternary Bonsai 2 2B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf)
-with its weights in PTQ1_0. `read_gguf` finds 1,880,096,768 ternary weights there, in 151
-tensors, the embeddings among them, and a model unlike BitNet b1.58 2B4T:
+with the same weights in three files: PTQ1_0, PQ2_0 and Q2_0. `read_gguf` finds the same
+1,880,096,768 ternary weights in all three, in 151 tensors, the embeddings among them,
+with the same counts tensor by tensor, and a model unlike BitNet b1.58 2B4T:
 
 ```python
 >>> bonsai = Weights(plus=632_755_984, zeros=613_637_416, minus=633_703_368)
@@ -216,12 +222,12 @@ tensors, the embeddings among them, and a model unlike BitNet b1.58 2B4T:
 1880096768
 >>> [f"{part / bonsai.count:.1%}" for part in (bonsai.zeros, bonsai.plus, bonsai.minus)]
 ['32.6%', '33.7%', '33.7%']
->>> bonsai.bits(PTQ1_0) // 8
-411271168
+>>> [bonsai.bits(packing) // 8 for packing in (PTQ1_0, PQ2_0, Q2_0)]
+[411271168, 499400704, 528777216]
 
 ```
 
-The file holds these weights in PTQ1_0 in 411,271,168 bytes. The whole file is 429,183,456
+The PTQ1_0 file holds these weights in 411,271,168 bytes. The whole file is 429,183,456
 bytes, the 0.43 GB the whitepaper gives for the language model: the rest is 6,913,280
 bytes of tensors that are not ternary, such as norms, a header of 10,998,978 bytes that
 holds the vocabulary among other things, and 30 bytes of padding that start the data at a
@@ -235,14 +241,15 @@ becomes -1, 0 or 1: Morrigan shows what came out, not why.
 
 GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
 llama.cpp itself over time, give some of the numbers above 35 to different types.
-bitnet.cpp's TL1 and TL2, also ternary, are among them, so they are left out. I2_S is 36
-in bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
-gave 36 to a type it has since taken out of files. PTQ1_0 is 143 in llama.cpp, in
-[PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy, where the type comes from, and in
-ik_llama.cpp today. In the autumn of 2024, though, ik_llama.cpp gave 143 to IQ1_TN, a
-ternary type it has since dropped. Morrigan reads such a tensor as PTQ1_0: a large one is
-refused, as it takes fewer bytes than PTQ1_0 needs, but a small one can fit in the padding
-before the next tensor and is then counted in the wrong layout.
+bitnet.cpp's TL1, also ternary, is among them, so it is left out. I2_S is 36 in
+bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
+gave 36 to a type it has since taken out of files. Q2_0 is 42 in llama.cpp and in
+[PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy, PQ2_0 is 142 in PrismML's copy
+and in ik_llama.cpp, and PTQ1_0 is 143 in all three. But bitnet.cpp gives 42 to TL2, and
+in 2024 ik_llama.cpp gave 42 and then 142 to IQ2_TN, and 143 to IQ1_TN, ternary types it
+has since dropped. Morrigan reads such a tensor as the type its number has here: a large
+one is refused, as it takes a different number of bytes, but a small one can fit in the
+padding before the next tensor and is then counted in the wrong layout.
 
 ## What Morrigan promises, and what it does not
 
