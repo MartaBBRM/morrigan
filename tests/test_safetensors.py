@@ -2,6 +2,7 @@ import json
 import os
 import struct
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -210,19 +211,41 @@ class TestDamagedFiles:
             read_safetensors(tmp_path / "missing.safetensors")
 
 
-# Deeper than any stack holds: from Python 3.14 the depth json can parse depends on the
-# machine's stack, and 100,000 levels parse on some machines. Ten million take 20 or
-# 70 MB, still under the 100 MB that safetensors allows a header, so they are built only
-# while their test runs.
-_TOO_DEEP = 10_000_000
+# From Python 3.14, how deep json can parse depends on the stack of the thread it runs
+# in, and with an unlimited stack even ten million levels parse. So the deep headers are
+# read in a thread with a stack of a fixed size: 4 MB, too small for 100,000 levels on
+# 3.14 and later, and large enough for the fixed recursion limit of 3.12 and 3.13, which
+# crash in a 1 MB stack before they reach it.
+_DEEP = 100_000
+_SMALL_STACK = 4 << 20
 
 
 def _deep_list() -> bytes:
-    return b"[" * _TOO_DEEP + b"]" * _TOO_DEEP
+    return b"[" * _DEEP + b"]" * _DEEP
 
 
 def _deep_object() -> bytes:
-    return b'{"a": ' * _TOO_DEEP + b"1" + b"}" * _TOO_DEEP
+    return b'{"a": ' * _DEEP + b"1" + b"}" * _DEEP
+
+
+def _in_small_stack(read: Callable[[], object]) -> BaseException | None:
+    """Run `read` in a thread with a small stack and return what it raised, if anything."""
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            read()
+        except BaseException as error:  # noqa: BLE001
+            raised.append(error)
+
+    before = threading.stack_size(_SMALL_STACK)
+    try:
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(before)
+    return raised[0] if raised else None
 
 
 def _long_number() -> bytes:
@@ -230,26 +253,28 @@ def _long_number() -> bytes:
 
 
 class TestLimits:
-    @pytest.mark.parametrize(
-        ("build", "message"),
-        [
-            (_deep_list, "the header is nested too deeply to read"),
-            (_deep_object, "the header is nested too deeply to read"),
-            (_long_number, "the header cannot be read as JSON"),
-        ],
-        ids=["deep list", "deep object", "number of 5001 digits"],
-    )
-    def test_refuses_a_header_too_deep_or_too_long_to_read(
-        self, tmp_path: Path, build: Callable[[], bytes], message: str
+    @pytest.mark.parametrize("build", [_deep_list, _deep_object], ids=["list", "object"])
+    def test_refuses_a_header_too_deep_to_read(
+        self, tmp_path: Path, build: Callable[[], bytes]
     ) -> None:
         header = build()
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header)
+
+        raised = _in_small_stack(lambda: read_safetensors(path))
+
+        assert isinstance(raised, InvalidFileError)
+        assert str(raised) == "the header is nested too deeply to read"
+
+    def test_refuses_a_number_too_long_to_read(self, tmp_path: Path) -> None:
+        header = _long_number()
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header)
 
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == message
+        assert str(caught.value) == "the header cannot be read as JSON"
 
     def test_refuses_a_header_whenever_json_runs_out_of_depth(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
