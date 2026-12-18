@@ -142,8 +142,9 @@ class TestPacking:
     def test_ptq1_0_is_named_for_its_gguf_type(self) -> None:
         assert PTQ1_0.name == "PTQ1_0"
 
-    def test_a_partial_block_of_ptq1_0_takes_28_bytes(self) -> None:
-        assert PTQ1_0.bits_for(129) == 448
+    @pytest.mark.parametrize(("count", "bits"), [(1, 224), (128, 224), (129, 448), (256, 448)])
+    def test_ptq1_0_takes_whole_blocks_of_28_bytes(self, count: int, bits: int) -> None:
+        assert PTQ1_0.bits_for(count) == bits
 
     def test_no_weights_take_no_bits(self) -> None:
         assert TQ2_0.bits_for(0) == 0
