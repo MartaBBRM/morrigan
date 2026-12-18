@@ -266,6 +266,20 @@ class TestNesting:
 
         assert str(caught.value) == "the header cannot be read as JSON"
 
+    # The regular expression went back over an unclosed string full of escaped quotes from
+    # every quote, in time that grew with the square of the header.
+    @pytest.mark.xfail(strict=True, raises=TimeoutError)
+    @pytest.mark.usefixtures("no_hang")
+    def test_reads_an_unclosed_string_of_escapes_quickly(self, tmp_path: Path) -> None:
+        header = b'{"__metadata__": {"k": "' + b'\\"' * 100_000
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header cannot be read as JSON"
+
     def test_does_not_count_brackets_inside_names(self, tmp_path: Path) -> None:
         name = '[[[{{{"\\'
         path = _write(tmp_path / "model.safetensors", {name: _packed([1], 0, 1)}, b"\x55")
