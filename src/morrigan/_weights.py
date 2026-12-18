@@ -163,8 +163,24 @@ class Weights:
         return packing.bits_for(self.count)
 
     def read_energy(self, packing: Packing, *, bit: Number) -> Fraction:
-        """Return the energy of reading these weights once, stored as `packing`."""
-        raise NotImplementedError
+        """Return the energy of reading these weights once, stored as `packing`.
+
+        When a model answers one input at a time and its weights do not fit in a cache,
+        every weight comes from memory once for each input; inputs in a batch share one
+        read. Give what reading one bit costs from that memory, in any unit; the result is
+        in that unit, exactly.
+
+        Example:
+            >>> from morrigan import TWO_BITS
+            >>> Weights(plus=2, zeros=4, minus=2).read_energy(TWO_BITS, bit=3)
+            Fraction(48, 1)
+
+        """
+        per_bit = exact(bit, "bit")
+        if per_bit < 0:
+            msg = f"bit must cost zero or more, not {per_bit}"
+            raise InvalidNumberError(msg)
+        return self.bits(packing) * per_bit
 
     @property
     def operations(self) -> Operations:

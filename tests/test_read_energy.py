@@ -8,8 +8,6 @@ from hypothesis import strategies as st
 
 from morrigan import FIVE_PER_BYTE, TQ1_0, TWO_BITS, InvalidNumberError, Packing, Weights
 
-pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
-
 _EIGHT = Weights(plus=2, zeros=4, minus=2)
 
 
