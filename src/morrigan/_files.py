@@ -74,25 +74,23 @@ def pieces(file: BinaryIO, begin: int, length: int, name: str, step: int) -> Ite
     two pieces; `name` is the tensor the bytes belong to, for the message if the file
     ends too soon.
     """
-    raise NotImplementedError
-
-
-def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:
-    """Count how often each byte value comes in `length` bytes of `file` from `begin`.
-
-    The bytes are read a piece at a time, so a large tensor never fills the memory; `name`
-    is the tensor they belong to, for the message if the file ends too soon.
-    """
     file.seek(begin)
-    seen: Counter[int] = Counter()
+    most = max(1, CHUNK // step) * step
     left = length
     while left:
-        piece = file.read(min(left, CHUNK))
+        piece = file.read(min(left, most))
         if not piece:
             msg = f"the file ended before tensor {shown(name)} did"
             raise InvalidFileError(msg)
-        seen.update(piece)
+        yield piece
         left -= len(piece)
+
+
+def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:
+    """Count how often each byte value comes in `length` bytes of `file` from `begin`."""
+    seen: Counter[int] = Counter()
+    for piece in pieces(file, begin, length, name, 1):
+        seen.update(piece)
     return seen
 
 

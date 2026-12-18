@@ -6,7 +6,6 @@ import morrigan._files
 from morrigan._files import pieces, tally
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 @pytest.mark.parametrize(
     ("chunk", "step", "sizes"),
     [

@@ -12,8 +12,6 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
-pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
-
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
@@ -303,8 +301,6 @@ class TestWeights:
             str(caught.value) == "tensor 'w' has a byte 0b01010111 that does not hold four weights"
         )
 
-    # The message tells the two apart: for now, every GGUF file raises NotImplementedError.
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_does_not_count_tq1_0_yet(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], bytes(54)))
 
