@@ -2,6 +2,7 @@ import json
 import os
 import struct
 import tempfile
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -276,6 +277,19 @@ class TestNesting:
             read_safetensors(path)
 
         assert str(caught.value) == "the header cannot be read as JSON"
+
+    def test_scans_a_long_string_in_little_memory(self) -> None:
+        # Without a possessive match the regular expression keeps a way back for every
+        # character of a string: about 117 MB for this one, and a crash for 100 MB.
+        text = '{"k": "' + "a" * 1_000_000 + '"}'
+        tracemalloc.start()
+        try:
+            morrigan._safetensors._depth(text)  # noqa: SLF001
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert peak < 1_000_000
 
     def test_does_not_count_brackets_inside_names(self, tmp_path: Path) -> None:
         name = '[[[{{{"\\'
