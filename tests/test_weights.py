@@ -209,7 +209,6 @@ def test_counting_finds_every_weight_once(values: list[int]) -> None:
     )
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 class TestPuttingWeightsTogether:
     def test_adds_each_count(self) -> None:
         total = Weights(plus=1, zeros=2, minus=3) + Weights(plus=10, zeros=20, minus=30)

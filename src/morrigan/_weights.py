@@ -110,8 +110,20 @@ class Weights:
         return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])
 
     def __add__(self, other: object) -> Weights:
-        """Put two sets of weights together, such as two layers of a model."""
-        raise NotImplementedError
+        """Put two sets of weights together, such as two layers of a model.
+
+        Example:
+            >>> Weights(plus=1, zeros=2, minus=3) + Weights(plus=10, zeros=20, minus=30)
+            Weights(plus=11, zeros=22, minus=33)
+
+        """
+        if not isinstance(other, Weights):
+            return NotImplemented
+        return Weights(
+            plus=self.plus + other.plus,
+            zeros=self.zeros + other.zeros,
+            minus=self.minus + other.minus,
+        )
 
     @property
     def count(self) -> int:
