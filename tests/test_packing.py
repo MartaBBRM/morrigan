@@ -11,7 +11,9 @@ from morrigan import (
     FLOAT16,
     FLOAT32,
     INT8,
+    PQ2_0,
     PTQ1_0,
+    Q2_0,
     TQ1_0,
     TQ2_0,
     TWO_BITS,
@@ -121,6 +123,8 @@ class TestPacking:
             (FIVE_PER_BYTE, 5, 8),
             (TQ1_0, 256, 432),
             (PTQ1_0, 128, 224),
+            (Q2_0, 64, 144),
+            (PQ2_0, 128, 272),
             (TQ2_0, 256, 528),
             (INT8, 1, 8),
             (FLOAT16, 1, 16),
@@ -141,17 +145,6 @@ class TestPacking:
 
     def test_ptq1_0_is_named_for_its_gguf_type(self) -> None:
         assert PTQ1_0.name == "PTQ1_0"
-
-    # Red until morrigan has Q2_0 and PQ2_0: looked up by name, so that their absence
-    # fails the test rather than the import of the whole module.
-    @pytest.mark.xfail(strict=True, raises=KeyError)
-    @pytest.mark.parametrize(("name", "weights", "bits"), [("Q2_0", 64, 144), ("PQ2_0", 128, 272)])
-    def test_two_bit_gguf_types_have_their_published_sizes(
-        self, name: str, weights: int, bits: int
-    ) -> None:
-        packing = vars(morrigan)[name]
-
-        assert (packing.name, packing.weights, packing.bits) == (name, weights, bits)
 
     @pytest.mark.parametrize(("count", "bits"), [(1, 224), (128, 224), (129, 448), (256, 448)])
     def test_ptq1_0_takes_whole_blocks_of_28_bytes(self, count: int, bits: int) -> None:
@@ -217,7 +210,9 @@ class TestPacking:
 
 @given(
     st.integers(min_value=0, max_value=10_000),
-    st.sampled_from([TWO_BITS, FIVE_PER_BYTE, TQ1_0, PTQ1_0, TQ2_0, INT8, FLOAT16, FLOAT32]),
+    st.sampled_from(
+        [TWO_BITS, FIVE_PER_BYTE, TQ1_0, PTQ1_0, TQ2_0, Q2_0, PQ2_0, INT8, FLOAT16, FLOAT32]
+    ),
 )
 def test_no_packing_beats_the_least_bits(count: int, packing: Packing) -> None:
     assert packing.bits_for(count) >= least_bits(count)

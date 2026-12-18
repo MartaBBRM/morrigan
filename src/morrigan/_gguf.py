@@ -21,7 +21,7 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
-from morrigan._packing import PTQ1_0, TQ1_0, TQ2_0, Packing
+from morrigan._packing import PQ2_0, PTQ1_0, Q2_0, TQ1_0, TQ2_0, Packing
 from morrigan._weights import Weights
 
 if TYPE_CHECKING:
@@ -58,20 +58,29 @@ _SMALLEST_TEXT = 8
 _SMALLEST_ENTRY = 8 + 1 + 4 + 1
 _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 
-# Tensor types, by the number ggml gives them. TQ1_0, TQ2_0 and PTQ1_0 are llama.cpp's.
-# I2_S is 36 in bitnet.cpp's copy of ggml and in ik_llama.cpp's; llama.cpp gave 36 to
-# IQ4_NL_4_4 and has since taken it out of files. Copies of ggml, and llama.cpp itself
-# over time, give numbers from 37 on to different types, so those tensors are left out
-# with the rest. 143 is PTQ1_0 in llama.cpp, in PrismML's copy, where the type comes
-# from, and in ik_llama.cpp, as all three stood on 2026-12-18. But from September to
-# October 2024 ik_llama.cpp gave 143 to IQ1_TN, a ternary type of 256 weights in 54
-# bytes: added in ikawrakow/ik_llama.cpp#44, dropped in ikawrakow/ik_llama.cpp#106.
-# Such a tensor is read as PTQ1_0: a large one takes fewer bytes than PTQ1_0 needs and
-# is refused, but a small one can fit in the padding before the next tensor and is then
-# counted in the wrong layout.
+# Tensor types, by the number ggml gives them. TQ1_0, TQ2_0, Q2_0 and PTQ1_0 are
+# llama.cpp's, and PQ2_0 is PrismML's. I2_S is 36 in bitnet.cpp's copy of ggml and in
+# ik_llama.cpp's; llama.cpp gave 36 to IQ4_NL_4_4 and has since taken it out of files.
+# Copies of ggml, and llama.cpp itself over time, give numbers from 37 on to different
+# types, so only these are counted, and the other meanings of their numbers are known.
+# As llama.cpp, PrismML's copy and ik_llama.cpp stood on 2026-12-18:
+# - 42 is Q2_0 in llama.cpp and PrismML's copy, but TL2 in bitnet.cpp's, a ternary type
+#   whose bytes Morrigan does not read.
+# - 142 is PQ2_0 in PrismML's copy and in ik_llama.cpp.
+# - 143 is PTQ1_0 in all three; the type comes from PrismML.
+# In 2024, ik_llama.cpp numbered two ternary types of its own, since dropped
+# (ikawrakow/ik_llama.cpp#106, October): IQ2_TN, 256 weights in 66 bytes, first 41
+# (ikawrakow/ik_llama.cpp#13), then for a while 42, then 142 from September
+# (ikawrakow/ik_llama.cpp#44); and IQ1_TN, 256 weights in 54 bytes, 143 from September.
+# A tensor of TL2, IQ2_TN or IQ1_TN is read as the type its number has here: a large one
+# takes a different number of bytes and is refused, but a small one can fit in the
+# padding before the next tensor and is then counted in the wrong layout, or refused for
+# a code that stands for 2.
 _TQ1_0 = 34
 _TQ2_0 = 35
 _I2_S = 36
+_Q2_0 = 42
+_PQ2_0 = 142
 _PTQ1_0 = 143
 
 
@@ -116,10 +125,11 @@ def _trits(byte: int, _name: str, *, digits: int) -> Weights:
     return Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
 
 
-# Each block ends with its scale, a 16-bit float, and the packings give its weights and
-# size. In TQ2_0, each byte before the scale holds four weights. In TQ1_0 and PTQ1_0, the
-# first bytes hold five weights each, and the last few before the scale four. The weights
-# of a byte are spread over its part of the block, which changes no count.
+# Each block has a scale, a 16-bit float, and the packings give its weights and size. In
+# TQ2_0, each byte before the scale holds four weights. In TQ1_0 and PTQ1_0, the first
+# bytes hold five weights each, and the last few before the scale four. Q2_0 and PQ2_0
+# put the scale first, and each byte after it holds four weights. The weights of a byte
+# are spread over its part of the block, which changes no count.
 _BLOCKS = {
     _TQ2_0: _Blocks(TQ2_0, parts=(_Part(range(64), four_weights),)),
     _TQ1_0: _Blocks(
@@ -129,6 +139,8 @@ _BLOCKS = {
             _Part(range(48, 52), partial(_trits, digits=4)),
         ),
     ),
+    _Q2_0: _Blocks(Q2_0, parts=(_Part(range(2, 18), four_weights),)),
+    _PQ2_0: _Blocks(PQ2_0, parts=(_Part(range(2, 34), four_weights),)),
     _PTQ1_0: _Blocks(
         PTQ1_0,
         parts=(
@@ -147,18 +159,20 @@ _I2_S_SCALE = 32
 def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
     """Count the ternary weights in every tensor of a GGUF file stored in a ternary type.
 
-    Four types are counted. TQ2_0 is llama.cpp's type of 2 bits a weight; TQ1_0 and
-    PTQ1_0, also llama.cpp's, pack most weights five to a byte, in base 3, in blocks of
-    256 and 128 weights. I2_S is the type bitnet.cpp uses for BitNet b1.58 models, also
-    2 bits a weight. Weights are counted as they are stored: the scales, one for each
+    Six types are counted. TQ2_0 is llama.cpp's type of 2 bits a weight; TQ1_0 and PTQ1_0,
+    also llama.cpp's, pack most weights five to a byte, in base 3, in blocks of 256 and 128
+    weights. I2_S is the type bitnet.cpp uses for BitNet b1.58 models, also 2 bits a weight.
+    Q2_0, llama.cpp's, and PQ2_0, PrismML's, keep 2 bits a weight in blocks of 64 and 128
+    weights; their fourth code stands for 2, so a tensor that uses it is not ternary and
+    raises NotTernaryError. Weights are counted as they are stored: the scales, one for each
     block or one for the whole tensor in I2_S, are not read, and a scale of zero still
     leaves the weights it multiplies counted as stored. bitnet.cpp puts the weights of a
-    byte in a different order on different machines; for counting them, which ones they
-    are does not matter. Other tensors, such as embeddings and norms, are left out, and
-    so are types that other programs number differently, among them bitnet.cpp's TL1
-    and TL2. Type 143 is read as PTQ1_0, though for a few weeks in 2024 ik_llama.cpp gave
-    it to another type, IQ1_TN: a small tensor of that type is counted in the wrong
-    layout.
+    byte in a different order on different machines; for counting them, which ones they are
+    does not matter. Other tensors, such as embeddings and norms, are left out, and so are
+    types that other programs number differently, among them bitnet.cpp's TL1. Types 42, 142
+    and 143 are read as Q2_0, PQ2_0 and PTQ1_0, though other programs gave those numbers to
+    other types: bitnet.cpp to TL2, and ik_llama.cpp in 2024 to IQ2_TN and IQ1_TN. A large
+    tensor of those is refused, but a small one can be counted in the wrong layout.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
     InvalidFileError, and a byte that does not hold four weights raises NotTernaryError.

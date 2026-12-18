@@ -12,11 +12,6 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
-# Red until Q2_0 and PQ2_0 are counted: their tensors are left out, so counts are missing
-# and nothing about them is checked.
-_COUNTS_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
-_REFUSED_YET = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
-
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _Q2_0, _PQ2_0, _PTQ1_0, _F32 = 34, 35, 36, 42, 142, 143, 0
@@ -213,14 +208,12 @@ class TestCounting:
             "c": Weights(plus=0, zeros=4, minus=0),
         }
 
-    @_COUNTS_YET
     def test_counts_a_q2_0_tensor(self, tmp_path: Path) -> None:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 16
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [64], _Q2_0, 0)], _q2_0(packed)))
 
         assert read_gguf(path) == {"w": Weights(plus=16, zeros=32, minus=16)}
 
-    @_COUNTS_YET
     def test_counts_a_pq2_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 32 + bytes([_FOUR_ZEROS]) * 32
         data = _pq2_0(packed)
@@ -228,7 +221,6 @@ class TestCounting:
 
         assert read_gguf(path) == {"w": Weights(plus=32, zeros=192, minus=32)}
 
-    @_COUNTS_YET
     def test_finds_the_byte_size_of_q2_0_and_pq2_0(self, tmp_path: Path) -> None:
         # 16 blocks of Q2_0 take 288 bytes and 16 of PQ2_0 take 544, both multiples of the
         # alignment, laid one right after the other.
@@ -434,7 +426,6 @@ class TestCounting:
 _WEIGHTS = st.sampled_from([-1, 0, 1])
 
 
-@_COUNTS_YET
 @given(st.lists(_WEIGHTS, min_size=64, max_size=512).map(lambda w: w[: len(w) // 64 * 64]))
 def test_counts_every_q2_0_weight_once(weights: list[int]) -> None:
     data = _q2_0(_pack(weights))
@@ -445,7 +436,6 @@ def test_counts_every_q2_0_weight_once(weights: list[int]) -> None:
         assert read_gguf(path) == {"w": Weights.of(weights)}
 
 
-@_COUNTS_YET
 @given(st.lists(_WEIGHTS, min_size=128, max_size=512).map(lambda w: w[: len(w) // 128 * 128]))
 def test_counts_every_pq2_0_weight_once(weights: list[int]) -> None:
     data = _pq2_0(_pack(weights))
@@ -508,8 +498,8 @@ class TestWeights:
         [
             (_I2_S, _i2_s(_NOT_ALL_WEIGHTS)),
             (_TQ2_0, _tq2_0(_NOT_ALL_WEIGHTS)),
-            pytest.param(_Q2_0, _q2_0(_NOT_ALL_WEIGHTS), marks=_REFUSED_YET),
-            pytest.param(_PQ2_0, _pq2_0(_NOT_ALL_WEIGHTS), marks=_REFUSED_YET),
+            (_Q2_0, _q2_0(_NOT_ALL_WEIGHTS)),
+            (_PQ2_0, _pq2_0(_NOT_ALL_WEIGHTS)),
         ],
         ids=["I2_S", "TQ2_0", "Q2_0", "PQ2_0"],
     )
@@ -807,9 +797,9 @@ class TestDamagedFiles:
             (_TQ1_0, 128, 256),
             (_PTQ1_0, 64, 128),
             (_PTQ1_0, 129, 128),
-            pytest.param(_Q2_0, 32, 64, marks=_REFUSED_YET),
-            pytest.param(_Q2_0, 65, 64, marks=_REFUSED_YET),
-            pytest.param(_PQ2_0, 64, 128, marks=_REFUSED_YET),
+            (_Q2_0, 32, 64),
+            (_Q2_0, 65, 64),
+            (_PQ2_0, 64, 128),
         ],
     )
     def test_refuses_trit_rows_that_are_not_whole_blocks(
@@ -890,7 +880,6 @@ class TestDamagedFiles:
             "tensor 'w' has a dimension of 2**63 or more"
         )
 
-    @_REFUSED_YET
     @pytest.mark.parametrize(
         ("kind", "message"),
         [

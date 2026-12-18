@@ -146,6 +146,16 @@ TQ2_0 = Packing("TQ2_0", weights=256, bits=528)
 A block of 256 weights at 2 bits each (64 bytes) and a 16-bit scale (2 bytes).
 """
 
+Q2_0 = Packing("Q2_0", weights=64, bits=144)
+"""The GGUF type Q2_0, 2.25 bits a weight.
+
+A 16-bit scale, then 64 weights at 2 bits each (16 bytes). Its fourth code stands for 2,
+which ternary weights never use.
+"""
+
+PQ2_0 = Packing("PQ2_0", weights=128, bits=272)
+"""The GGUF type PQ2_0, 2.125 bits a weight: Q2_0's packing in blocks of 128 weights."""
+
 INT8 = Packing("int8", weights=1, bits=8)
 """One 8-bit integer a weight."""
 
