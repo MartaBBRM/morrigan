@@ -104,20 +104,35 @@ what an addition does, and a skipped weight costs nothing.
 For example, with the estimates for a 7 nm chip that papers on ternary networks quote
 from Horowitz (ISSCC 2014) and Zhang et al. (2022), in picojoules: 8-bit integer
 addition 0.007 and multiplication 0.07; 16-bit float addition 0.16 and multiplication
-0.34:
+0.34. Here is one input through the ternary layer, and through as many ordinary
+weights, both computing with 8-bit integers:
 
 ```python
 >>> from fractions import Fraction
->>> layer.operations.energy(add=Fraction("0.007"), multiply=Fraction("0.07"))
+>>> int8 = {"add": Fraction("0.007"), "multiply": Fraction("0.07")}
+>>> layer.operations.energy(**int8)
 Fraction(70000, 1)
+>>> layer.dense_operations.energy(**int8)
+Fraction(161480704, 125)
+
+```
+
+About 70 nanojoules against 1.29 microjoules: some 18 times less, all of it from adding,
+subtracting and skipping instead of multiplying. Ordinary weights are often 16-bit
+floats instead:
+
+```python
 >>> layer.dense_operations.energy(add=Fraction("0.16"), multiply=Fraction("0.34"))
 Fraction(8388608, 1)
 
 ```
 
-About 70 nanojoules against 8.4 microjoules for one input through this layer. These are
-estimates of the arithmetic alone: moving weights from memory often costs more than
-computing with them, and Morrigan does not count that.
+That is 8.4 microjoules, some 120 times the ternary layer, but most of that gap comes
+from the number format, 16-bit floats against 8-bit integers, not from the weights being
+ternary. Compare in the same format to see what ternary weights alone save.
+
+These are estimates of the arithmetic alone: moving weights from memory often costs more
+than computing with them, and Morrigan does not count that.
 
 ## What Morrigan promises, and what it does not
 
