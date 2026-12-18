@@ -185,6 +185,9 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
   Floats are read at their exact value and never rounded.
 - A weight that is not exactly -1, 0 or 1 is refused with `NotTernaryError`, never
   rounded to the nearest one.
+- A damaged or malformed model file is refused with `InvalidFileError`, and a packed
+  byte that does not hold four weights with `NotTernaryError`; nothing is counted from
+  a file that is not read whole.
 - It counts; it does not measure. Speed and energy on a real machine depend on the
   hardware, the kernels and the memory, which Morrigan does not model.
 - Operations are counted the simple way: every output starts from zero and each weight
