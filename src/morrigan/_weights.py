@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Self
 
 from morrigan._errors import InvalidNumberError, NotTernaryError
-from morrigan._numbers import Number, exact, whole
+from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
@@ -96,6 +96,7 @@ class Weights:
             Weights(plus=2, zeros=4, minus=2)
 
         """
+        # isinstance, which believes __class__, is enough here: it can only refuse more.
         if isinstance(values, (str, bytes, bytearray, AbstractSet, Mapping)):
             msg = f"values must be a collection of weights, not {type(values).__name__}"
             raise TypeError(msg)
@@ -117,7 +118,7 @@ class Weights:
             Weights(plus=11, zeros=22, minus=33)
 
         """
-        if not isinstance(other, Weights):
+        if not is_really(other, Weights):
             return NotImplemented
         return Weights(
             plus=self.plus + other.plus,
@@ -156,7 +157,7 @@ class Weights:
             16
 
         """
-        if not isinstance(packing, Packing):
+        if not is_really(packing, Packing):
             msg = f"packing must be a Packing, not {type(packing).__name__}"
             raise TypeError(msg)
         return packing.bits_for(self.count)

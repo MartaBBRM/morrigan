@@ -26,7 +26,8 @@ def whole(value: SupportsIndex, name: str) -> int:
     """Read a count that must be a whole number of zero or more.
 
     An int subclass is read through ``operator.index``, which gives its value as a plain
-    int whatever the subclass claims, and a bool is refused: it is not a count.
+    int whatever the subclass claims, and a bool is refused: it is not a count. Anything
+    that only says it is a bool is refused too, which is the safe side to err on.
     """
     if isinstance(value, bool):
         msg = f"{name} must be a whole number, not a bool"
@@ -81,19 +82,19 @@ def _standard(value: object) -> Fraction | None:
 
     A subclass is read through its base type, never through methods it may override.
     """
-    if _is(value, int):
+    if is_really(value, int):
         # Only for speed: without this branch an int would still be read correctly, as
         # operator.index returns a plain int and ignores the __index__ of an int subclass.
         return Fraction(int.__index__(value))
-    if _is(value, float):
+    if is_really(value, float):
         return Fraction(*float.as_integer_ratio(value))
-    if _is(value, Fraction):
+    if is_really(value, Fraction):
         return Fraction(*Fraction.as_integer_ratio(value))
-    if _is(value, Decimal):
+    if is_really(value, Decimal):
         return Fraction(*Decimal.as_integer_ratio(value))
     return None
 
 
-def _is(value: object, kind: type[_Kind]) -> TypeGuard[_Kind]:
+def is_really(value: object, kind: type[_Kind]) -> TypeGuard[_Kind]:
     """Tell whether the real type of `value` is `kind` or a subclass of it."""
     return issubclass(type(value), kind)

@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import SupportsIndex
 
 from morrigan._errors import InvalidNumberError
-from morrigan._numbers import whole
+from morrigan._numbers import is_really, whole
 
 # Digits of log2(3) beyond those of the count, and how many more each undecided try adds.
 _SPARE_DIGITS = 20
@@ -90,7 +90,7 @@ class Packing:
 
     def __post_init__(self) -> None:
         """Check that a block has room for every value its weights can take."""
-        if not isinstance(self.name, str):
+        if not is_really(self.name, str):
             msg = f"name must be a str, not {type(self.name).__name__}"
             raise TypeError(msg)
         object.__setattr__(self, "weights", whole(self.weights, "weights"))

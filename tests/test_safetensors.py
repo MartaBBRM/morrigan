@@ -193,7 +193,7 @@ class TestDamagedFiles:
             ),
             (
                 _packed([2, 3], 1, 2),
-                "tensor 'layer' has shape [2, 3], so 6 bytes, but takes 1",
+                "tensor 'layer' takes 1 bytes, which does not match its shape",
             ),
         ],
     )
@@ -282,16 +282,16 @@ class TestLimits:
         assert str(caught.value) == "the header names 'layer' twice"
 
     @pytest.mark.parametrize(
-        "second",
+        ("second", "begins"),
         [
-            _packed([3], 0, 3),
-            _packed([1], 1, 2),
-            {"dtype": "BF16", "shape": [1], "data_offsets": [2, 4]},
+            (_packed([3], 0, 3), 0),
+            (_packed([1], 1, 2), 1),
+            ({"dtype": "BF16", "shape": [1], "data_offsets": [2, 4]}, 2),
         ],
         ids=["same bytes", "inside", "a tensor that is not packed"],
     )
     def test_refuses_tensors_that_claim_the_same_bytes(
-        self, tmp_path: Path, second: dict[str, Any]
+        self, tmp_path: Path, second: dict[str, Any], begins: int
     ) -> None:
         path = _write(
             tmp_path / "model.safetensors",
@@ -302,9 +302,11 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "tensors 'first' and 'second' claim the same bytes"
+        assert (
+            str(caught.value) == f"tensor 'second' begins at byte {begins}, inside tensor 'first'"
+        )
 
-    def test_takes_tensors_that_touch_and_empty_ones_anywhere(self, tmp_path: Path) -> None:
+    def test_takes_tensors_that_touch_and_empty_ones_between_them(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors",
             {"a": _packed([1], 0, 1), "b": _packed([1], 1, 2), "empty": _packed([0], 1, 1)},
@@ -331,8 +333,6 @@ class TestLimits:
             "tensor 'norm' lies at bytes 0 to 9, outside the 2 bytes of data"
         )
 
-    # Writing out the product of the shape raised Python's own ValueError.
-    @pytest.mark.xfail(strict=True, raises=ValueError)
     def test_refuses_a_shape_whose_product_is_too_long_to_write(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors", {"layer": _packed([2] * 15_000, 0, 1)}, b"\x55"
@@ -343,8 +343,6 @@ class TestLimits:
 
         assert str(caught.value) == "tensor 'layer' takes 1 bytes, which does not match its shape"
 
-    # The message said both tensors claim the same bytes, though the empty one takes none.
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_refuses_an_empty_tensor_inside_another(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors",

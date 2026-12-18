@@ -182,8 +182,6 @@ class TestPacking:
 
         assert str(caught.value) == "bits must be a whole number, not float"
 
-    # A packing was recognised with isinstance, which believes __class__.
-    @pytest.mark.xfail(strict=True, raises=AttributeError)
     def test_refuses_something_that_only_says_it_is_a_packing(self) -> None:
         with pytest.raises(TypeError) as caught:
             Weights(plus=1, zeros=0, minus=0).bits(_PretendPacking())  # type: ignore[arg-type]

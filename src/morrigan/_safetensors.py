@@ -156,7 +156,9 @@ def _check_shape(name: str, shape: object, taken: int) -> None:
         msg = f"tensor {name!r} has no valid shape"
         raise InvalidFileError(msg)
     if taken != math.prod(shape):
-        msg = f"tensor {name!r} has shape {shape}, so {math.prod(shape)} bytes, but takes {taken}"
+        # The product itself stays out of the message: small numbers can multiply to more
+        # digits than Python writes out.
+        msg = f"tensor {name!r} takes {taken} bytes, which does not match its shape"
         raise InvalidFileError(msg)
 
 
@@ -172,7 +174,7 @@ def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:
     reached, last = 0, None
     for begin, end, name in by_place:
         if begin < reached:
-            msg = f"tensors {last!r} and {name!r} claim the same bytes"
+            msg = f"tensor {name!r} begins at byte {begin}, inside tensor {last!r}"
             raise InvalidFileError(msg)
         _refuse_unused(reached, begin)
         reached, last = end, name
