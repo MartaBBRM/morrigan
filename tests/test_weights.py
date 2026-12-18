@@ -209,6 +209,14 @@ def test_counting_finds_every_weight_once(values: list[int]) -> None:
     )
 
 
+class _PretendWeights:
+    """Not Weights at all, but says it is."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        return Weights
+
+
 class TestPuttingWeightsTogether:
     def test_adds_each_count(self) -> None:
         total = Weights(plus=1, zeros=2, minus=3) + Weights(plus=10, zeros=20, minus=30)
@@ -225,3 +233,13 @@ class TestPuttingWeightsTogether:
             Weights(plus=1, zeros=0, minus=0) + 1
 
         assert str(caught.value) == "unsupported operand type(s) for +: 'Weights' and 'int'"
+
+    # Weights were recognised with isinstance, which believes __class__.
+    @pytest.mark.xfail(strict=True, raises=AttributeError)
+    def test_refuses_something_that_only_says_it_is_weights(self) -> None:
+        with pytest.raises(TypeError) as caught:
+            Weights(plus=1, zeros=0, minus=0) + _PretendWeights()
+
+        assert str(caught.value) == (
+            "unsupported operand type(s) for +: 'Weights' and '_PretendWeights'"
+        )

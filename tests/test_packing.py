@@ -104,6 +104,14 @@ def test_least_bits_is_the_bit_length_of_the_largest_value(count: int) -> None:
     assert least_bits(count) == (3**count - 1).bit_length()
 
 
+class _PretendPacking:
+    """Not a Packing at all, but says it is."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        return Packing
+
+
 class TestPacking:
     @pytest.mark.parametrize(
         ("packing", "weights", "bits"),
@@ -173,6 +181,14 @@ class TestPacking:
             Packing("halves", weights=5, bits=8.5)  # type: ignore[arg-type]
 
         assert str(caught.value) == "bits must be a whole number, not float"
+
+    # A packing was recognised with isinstance, which believes __class__.
+    @pytest.mark.xfail(strict=True, raises=AttributeError)
+    def test_refuses_something_that_only_says_it_is_a_packing(self) -> None:
+        with pytest.raises(TypeError) as caught:
+            Weights(plus=1, zeros=0, minus=0).bits(_PretendPacking())  # type: ignore[arg-type]
+
+        assert str(caught.value) == "packing must be a Packing, not _PretendPacking"
 
     def test_refuses_something_else_in_place_of_a_packing(self) -> None:
         with pytest.raises(TypeError) as caught:

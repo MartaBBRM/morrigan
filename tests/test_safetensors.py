@@ -331,6 +331,32 @@ class TestLimits:
             "tensor 'norm' lies at bytes 0 to 9, outside the 2 bytes of data"
         )
 
+    # Writing out the product of the shape raised Python's own ValueError.
+    @pytest.mark.xfail(strict=True, raises=ValueError)
+    def test_refuses_a_shape_whose_product_is_too_long_to_write(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors", {"layer": _packed([2] * 15_000, 0, 1)}, b"\x55"
+        )
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'layer' takes 1 bytes, which does not match its shape"
+
+    # The message said both tensors claim the same bytes, though the empty one takes none.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_an_empty_tensor_inside_another(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"layer": _packed([2], 0, 2), "empty": _packed([0], 1, 1)},
+            b"\x55\x55",
+        )
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'empty' begins at byte 1, inside tensor 'layer'"
+
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
