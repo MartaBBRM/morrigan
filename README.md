@@ -134,6 +134,30 @@ ternary. Compare in the same format to see what ternary weights alone save.
 These are estimates of the arithmetic alone: moving weights from memory often costs more
 than computing with them, and Morrigan does not count that.
 
+## A real model
+
+`read_safetensors` counts the weights of every packed tensor in a safetensors file, the
+way models of the BitNet b1.58 family are published: four weights to a byte. It reads only
+those bytes, a piece at a time, and leaves out the embeddings, norms and scales, which are
+not ternary:
+
+```py
+from morrigan import Weights, read_safetensors
+
+layers = read_safetensors("model.safetensors")
+model = sum(layers.values(), Weights(plus=0, zeros=0, minus=0))
+```
+
+For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), this takes
+about ten seconds on a laptop and finds:
+
+- 2,084,044,800 ternary weights in 210 tensors: 42.2% zeros, 28.9% ones and 28.9% minus
+  ones, so close to half of all the operations an input needs are skipped.
+- From 36% zeros (the value projections of some attention layers) to 60% (the
+  feed-forward layers of layer 1): an average hides how much they differ.
+- 521,011,200 bytes in the file, at 2 bits a weight, against 412,891,608 bytes for
+  `least_bits`, close to the 0.4 GB of memory the model's technical report gives.
+
 ## What Morrigan promises, and what it does not
 
 - Every count is exact: whole numbers for bits and operations, Fractions for energy.
