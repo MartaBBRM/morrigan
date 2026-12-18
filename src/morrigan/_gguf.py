@@ -21,6 +21,7 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
+from morrigan._packing import PTQ1_0, TQ1_0, TQ2_0, Packing
 from morrigan._weights import Weights
 
 if TYPE_CHECKING:
@@ -82,11 +83,24 @@ class _Part(NamedTuple):
 
 
 class _Blocks(NamedTuple):
-    """How a type keeps its weights: in blocks of `size` bytes, each with its own scale."""
+    """How a type keeps its weights: in blocks, each with its own scale.
 
-    weights: int
-    size: int
+    The weights in a block and the bits it takes come from the type's packing, so they
+    are written in one place, for counting bits and for reading files alike.
+    """
+
+    packing: Packing
     parts: tuple[_Part, ...]
+
+    @property
+    def weights(self) -> int:
+        """Give the number of weights in a block."""
+        return self.packing.weights
+
+    @property
+    def size(self) -> int:
+        """Give the bytes a block takes."""
+        return self.packing.bits // 8
 
 
 def _trits(byte: int, _name: str, *, digits: int) -> Weights:
@@ -102,24 +116,21 @@ def _trits(byte: int, _name: str, *, digits: int) -> Weights:
     return Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
 
 
-# Each block ends with its scale, a 16-bit float. TQ2_0 keeps 256 weights in 66 bytes: 64
-# bytes of weights, four to a byte. TQ1_0 keeps 256 weights in 54 bytes: 48 bytes of five
-# weights, then 4 of four. PTQ1_0 keeps 128 weights in 28 bytes: 24 bytes of five, then 2
-# of four. The weights of a byte are spread over its part of the block, which changes no
-# count.
+# Each block ends with its scale, a 16-bit float, and the packings give its weights and
+# size. In TQ2_0, each byte before the scale holds four weights. In TQ1_0 and PTQ1_0, the
+# first bytes hold five weights each, and the last few before the scale four. The weights
+# of a byte are spread over its part of the block, which changes no count.
 _BLOCKS = {
-    _TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_weights),)),
+    _TQ2_0: _Blocks(TQ2_0, parts=(_Part(range(64), four_weights),)),
     _TQ1_0: _Blocks(
-        weights=256,
-        size=54,
+        TQ1_0,
         parts=(
             _Part(range(48), partial(_trits, digits=5)),
             _Part(range(48, 52), partial(_trits, digits=4)),
         ),
     ),
     _PTQ1_0: _Blocks(
-        weights=128,
-        size=28,
+        PTQ1_0,
         parts=(
             _Part(range(24), partial(_trits, digits=5)),
             _Part(range(24, 26), partial(_trits, digits=4)),
