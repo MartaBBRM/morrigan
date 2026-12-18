@@ -7,7 +7,8 @@ import os
 import re
 import stat
 from collections import Counter
-from itertools import accumulate, pairwise
+from itertools import pairwise
+from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
@@ -19,10 +20,12 @@ if TYPE_CHECKING:
 # The safetensors format caps its header at 100 MB, so a larger size means a damaged file.
 _HEADER_LIMIT = 100_000_000
 
-# A safetensors header is an object of tensors, each an object whose shape and offsets
-# are lists: three levels. Anything deeper is refused before it is parsed, since Python's
-# parser can crash on deep nesting in a thread with a small stack.
-_DEEPEST = 3
+# A safetensors header is an object of tensors and metadata, each an object whose shape
+# and offsets are lists of numbers: once its strings are left out, its brackets must read
+# {, then any number of {...} holding only [] pairs, then }. Anything else is refused
+# before it is parsed, since Python's parser can crash on deep nesting in a thread with a
+# small stack, and takes far more memory than the text for long lists of lists.
+_BRACKETS_OF_A_HEADER = re.compile(r"\{(?:\{(?:\[\])*+\})*+\}")
 # A JSON string, or a run of characters that are neither brackets nor quotes: removing
 # every match leaves only the brackets outside strings. A string runs from a quote over
 # plain characters and escapes; it may be left open, running to the end of the text
@@ -32,7 +35,6 @@ _DEEPEST = 3
 # memory still grows with the number of matches, which re.sub keeps until it joins them:
 # about 300 MB for a header of 50 MB made of nothing but tiny strings.
 _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
-_STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
 
 # Names longer than this are cut short in messages, so a damaged file cannot make one huge.
 _LONGEST_NAME = 80
@@ -84,13 +86,15 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> import os; os.remove(file.name)
 
     """
+    # Checked before opening, since opening a named pipe waits for a writer, and again on
+    # what was opened, in case the path changed in between.
+    _refuse_irregular(Path(path).stat())
     with open(path, "rb") as file:  # noqa: PTH123
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            msg = "the path does not lead to a regular file"
-            raise InvalidFileError(msg)
+        opened = os.fstat(file.fileno())
+        _refuse_irregular(opened)
         header = _header(file)
         start = file.tell()
-        size = os.fstat(file.fileno()).st_size - start
+        size = opened.st_size - start
         tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
@@ -100,10 +104,22 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         }
 
 
+def _refuse_irregular(status: os.stat_result) -> None:
+    """Refuse anything but a regular file: a pipe cannot be read from a given place."""
+    if not stat.S_ISREG(status.st_mode):
+        msg = "the path does not lead to a regular file"
+        raise InvalidFileError(msg)
+
+
+def _bytes(count: int) -> str:
+    """Write a number of bytes for a message: 1 byte, 2 bytes."""
+    return "1 byte" if count == 1 else f"{count} bytes"
+
+
 def _shown(name: str) -> str:
     """Show a tensor's name in a message, cut short if it is long: names come from the file."""
     if len(name) > _LONGEST_NAME:
-        name = name[:_LONGEST_NAME] + "…"
+        return repr(name[:_LONGEST_NAME]) + "…"
     return repr(name)
 
 
@@ -115,41 +131,10 @@ class _Tensor(NamedTuple):
 
 
 def _header(file: BinaryIO) -> Mapping[str, object]:
-    """Read the header: its length in 8 bytes, then that many bytes of JSON."""
-    length_bytes = file.read(8)
-    if len(length_bytes) < 8:  # noqa: PLR2004
-        msg = "the file is too short to be safetensors: it has no header length"
-        raise InvalidFileError(msg)
-    length = int.from_bytes(length_bytes, "little")
-    if length > _HEADER_LIMIT:
-        msg = f"the header claims {length} bytes, more than safetensors allows"
-        raise InvalidFileError(msg)
-    text = file.read(length)
-    if len(text) < length:
-        msg = f"the header claims {length} bytes, but the file ends after {len(text)}"
-        raise InvalidFileError(msg)
-    try:
-        # UTF-8, as safetensors requires, is what decode() reads by default.
-        decoded = text.decode()
-    except UnicodeDecodeError:
-        msg = "the header is not UTF-8 text"
-        raise InvalidFileError(msg) from None
-    if _depth(decoded) > _DEEPEST:
-        msg = "the header is nested too deeply to read"
-        raise InvalidFileError(msg)
-    try:
-        header = json.loads(decoded, object_pairs_hook=_names_once)
-    except InvalidFileError:
-        raise
-    except ValueError:
-        # Not JSON, or a number with more digits than Python reads.
-        msg = "the header cannot be read as JSON"
-        raise InvalidFileError(msg) from None
-    # json gives plain dicts, lists, strings and numbers, so isinstance can be trusted.
-    if not isinstance(header, dict):
-        msg = "the header is not a JSON object"
-        raise InvalidFileError(msg)
+    """Read the header of an open file: its tensors, with the metadata checked and set aside."""
+    header = _parse(_header_text(file))
     metadata = header.pop("__metadata__", {})
+    # json gives plain dicts, lists, strings and numbers, so isinstance can be trusted.
     if not isinstance(metadata, dict) or not all(
         isinstance(value, str) for value in metadata.values()
     ):
@@ -158,14 +143,65 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
     return header
 
 
-def _depth(text: str) -> int:
-    """Return how deeply the brackets of a JSON text nest, leaving out those in strings.
+def _header_text(file: BinaryIO) -> str:
+    """Read the header's length in 8 bytes, then that many bytes of UTF-8 text."""
+    length_bytes = file.read(8)
+    if len(length_bytes) < 8:  # noqa: PLR2004
+        msg = "the file is too short to be safetensors: it has no header length"
+        raise InvalidFileError(msg)
+    length = int.from_bytes(length_bytes, "little")
+    if length > _HEADER_LIMIT:
+        msg = f"the header claims {_bytes(length)}, more than safetensors allows"
+        raise InvalidFileError(msg)
+    text = file.read(length)
+    if len(text) < length:
+        msg = f"the header claims {_bytes(length)}, but the file ends after {_bytes(len(text))}"
+        raise InvalidFileError(msg)
+    try:
+        # UTF-8, as safetensors requires, is what decode() reads by default.
+        return text.decode()
+    except UnicodeDecodeError:
+        msg = "the header is not UTF-8 text"
+        raise InvalidFileError(msg) from None
 
-    Every step runs in C: one regular expression removes the strings and everything else
-    that is not a bracket, and the running depth is a sum over the brackets left.
+
+def _parse(text: str) -> dict[str, object]:
+    """Parse the header's JSON, once its first character and its nesting fit the format."""
+    # The format allows spaces after the header to pad it, but nothing before it.
+    if not text.startswith("{"):
+        msg = "the header does not begin with {"
+        raise InvalidFileError(msg)
+    if not _nests_like_a_header(text):
+        msg = "the header does not nest the way a safetensors header does"
+        raise InvalidFileError(msg)
+    try:
+        # Beginning with { and nesting like a header, it can only be an object.
+        header: dict[str, object] = json.loads(
+            text, object_pairs_hook=_names_once, parse_constant=_refuse_constant
+        )
+    except InvalidFileError:
+        raise
+    except ValueError:
+        # Not JSON, or a number with more digits than Python reads.
+        msg = "the header cannot be read as JSON"
+        raise InvalidFileError(msg) from None
+    return header
+
+
+def _nests_like_a_header(text: str) -> bool:
+    """Tell whether the brackets of a JSON text, those in strings left out, fit a header.
+
+    Both regular expressions run in C and never go back, so even a text of 100 MB is
+    checked in seconds.
     """
     brackets = _NOT_A_BRACKET.sub("", text)
-    return max(accumulate(map(_STEPS.__getitem__, brackets), initial=0))
+    return _BRACKETS_OF_A_HEADER.fullmatch(brackets) is not None
+
+
+def _refuse_constant(constant: str) -> object:
+    """Refuse NaN and Infinity, which Python reads as numbers but JSON does not allow."""
+    msg = f"the header has {constant}, which JSON does not allow"
+    raise InvalidFileError(msg)
 
 
 def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -195,14 +231,12 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
         msg = f"tensor {_shown(name)} has no valid data_offsets"
         raise InvalidFileError(msg)
     begin, end = offsets
+    # Offsets past the data stay out of the message: they can have any number of digits.
+    if max(begin, end) > size:
+        msg = f"tensor {_shown(name)} reaches beyond the {_bytes(size)} of data"
+        raise InvalidFileError(msg)
     if end < begin:
         msg = f"tensor {_shown(name)} ends at byte {end}, before it begins at byte {begin}"
-        raise InvalidFileError(msg)
-    if end > size:
-        msg = (
-            f"tensor {_shown(name)} lies at bytes {begin} to {end}, "
-            f"outside the {size} bytes of data"
-        )
         raise InvalidFileError(msg)
     shape = entry.get("shape")
     if not _whole_numbers(shape):

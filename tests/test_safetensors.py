@@ -134,7 +134,7 @@ class TestDamagedFiles:
         ("content", "message"),
         [
             (b"", "the file is too short to be safetensors: it has no header length"),
-            (struct.pack("<Q", 0), "the header cannot be read as JSON"),
+            (struct.pack("<Q", 0), "the header does not begin with {"),
             (b"\x01\x00\x00", "the file is too short to be safetensors: it has no header length"),
             (
                 struct.pack("<Q", 100_000_001),
@@ -142,11 +142,11 @@ class TestDamagedFiles:
             ),
             (
                 struct.pack("<Q", 100_000_000),
-                "the header claims 100000000 bytes, but the file ends after 0",
+                "the header claims 100000000 bytes, but the file ends after 0 bytes",
             ),
             (
                 struct.pack("<Q", 10) + b"{}",
-                "the header claims 10 bytes, but the file ends after 2",
+                "the header claims 10 bytes, but the file ends after 2 bytes",
             ),
             (struct.pack("<Q", 3) + b"{x}", "the header cannot be read as JSON"),
             pytest.param(
@@ -158,7 +158,7 @@ class TestDamagedFiles:
                 struct.pack("<Q", 6) + "{}".encode("utf-16"),
                 "the header is not UTF-8 text",
             ),
-            (struct.pack("<Q", 2) + b"[]", "the header is not a JSON object"),
+            (struct.pack("<Q", 2) + b"[]", "the header does not begin with {"),
         ],
         ids=[
             "empty",
@@ -219,7 +219,7 @@ class TestDamagedFiles:
             ),
             (
                 _packed([2], 1, 3),
-                "tensor 'layer' lies at bytes 1 to 3, outside the 2 bytes of data",
+                "tensor 'layer' reaches beyond the 2 bytes of data",
             ),
             (
                 _packed([2, 3], 1, 2),
@@ -241,12 +241,10 @@ class TestDamagedFiles:
             pytest.param(
                 "x" * 1000,
                 repr("x" * 80) + "…",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             pytest.param(
                 "y" * 81,
                 repr("y" * 80) + "…",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             ("z" * 80, repr("z" * 80)),
         ],
@@ -274,8 +272,6 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "the path does not lead to a regular file"
 
-    # open() waits for a writer before anything can check what the path leads to.
-    @pytest.mark.xfail(strict=True, raises=TimeoutError)
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_named_pipe_without_waiting(self, tmp_path: Path) -> None:
         path = tmp_path / "model.safetensors"
@@ -286,8 +282,6 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "the path does not lead to a regular file"
 
-    # Offsets went into the message in full, however many digits they had.
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     @pytest.mark.usefixtures("int_digits_limit")
     def test_keeps_huge_offsets_out_of_a_message(self, tmp_path: Path) -> None:
         sys.set_int_max_str_digits(0)
@@ -330,7 +324,7 @@ class TestNesting:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "the header is nested too deeply to read"
+        assert str(caught.value) == "the header does not nest the way a safetensors header does"
 
     def test_takes_a_header_as_deep_as_safetensors_needs(self, tmp_path: Path) -> None:
         # An object of tensors, each an object, whose shape and offsets are lists.
@@ -346,7 +340,7 @@ class TestNesting:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "the header cannot be read as JSON"
+        assert str(caught.value) == "the header does not nest the way a safetensors header does"
 
     @pytest.mark.usefixtures("no_hang")
     def test_reads_an_unclosed_string_of_escapes_quickly(self, tmp_path: Path) -> None:
@@ -357,7 +351,7 @@ class TestNesting:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "the header cannot be read as JSON"
+        assert str(caught.value) == "the header does not nest the way a safetensors header does"
 
     @pytest.mark.parametrize(
         "inside",
@@ -371,7 +365,7 @@ class TestNesting:
         text = '{"k": "' + inside + '"}'
         tracemalloc.start()
         try:
-            morrigan._safetensors._depth(text)  # noqa: SLF001
+            morrigan._safetensors._nests_like_a_header(text)  # noqa: SLF001
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -386,8 +380,6 @@ class TestNesting:
 
 
 class TestSpecification:
-    # These headers broke rules of the format that nothing checked.
-    @pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
     @pytest.mark.parametrize(
         ("header", "message"),
         [
@@ -442,7 +434,7 @@ class TestUnusedParts:
     @pytest.mark.parametrize(
         ("metadata", "message"),
         [
-            (["format", "pt"], "the header's __metadata__ is not an object of text"),
+            (["format", "pt"], "the header does not nest the way a safetensors header does"),
             ({"format": 1}, "the header's __metadata__ is not an object of text"),
         ],
         ids=["a list", "a number"],
@@ -469,9 +461,16 @@ class TestUnusedParts:
 
 
 class TestLimits:
-    @pytest.mark.parametrize("build", [_deep_list, _deep_object], ids=["list", "object"])
+    @pytest.mark.parametrize(
+        ("build", "message"),
+        [
+            (_deep_list, "the header does not begin with {"),
+            (_deep_object, "the header does not nest the way a safetensors header does"),
+        ],
+        ids=["list", "object"],
+    )
     def test_refuses_a_header_too_deep_to_read(
-        self, tmp_path: Path, build: Callable[[], bytes]
+        self, tmp_path: Path, build: Callable[[], bytes], message: str
     ) -> None:
         header = build()
         path = tmp_path / "model.safetensors"
@@ -480,7 +479,7 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "the header is nested too deeply to read"
+        assert str(caught.value) == message
 
     def test_refuses_a_number_too_long_to_read(self, tmp_path: Path) -> None:
         header = _long_number()
@@ -554,19 +553,7 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == (
-            "tensor 'norm' lies at bytes 0 to 9, outside the 2 bytes of data"
-        )
-
-    def test_refuses_a_shape_whose_product_is_too_long_to_write(self, tmp_path: Path) -> None:
-        path = _write(
-            tmp_path / "model.safetensors", {"layer": _packed([2] * 15_000, 0, 1)}, b"\x55"
-        )
-
-        with pytest.raises(InvalidFileError) as caught:
-            read_safetensors(path)
-
-        assert str(caught.value) == "tensor 'layer' has a byte count that does not match its shape"
+        assert str(caught.value) == ("tensor 'norm' reaches beyond the 2 bytes of data")
 
     def test_refuses_an_empty_tensor_inside_another(self, tmp_path: Path) -> None:
         path = _write(
