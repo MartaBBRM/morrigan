@@ -8,7 +8,6 @@ import re
 import stat
 from collections import Counter
 from itertools import pairwise
-from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
@@ -21,10 +20,12 @@ if TYPE_CHECKING:
 _HEADER_LIMIT = 100_000_000
 
 # A safetensors header is an object of tensors and metadata, each an object whose shape
-# and offsets are lists of numbers: once its strings are left out, its brackets must read
-# {, then any number of {...} holding only [] pairs, then }. Anything else is refused
-# before it is parsed, since Python's parser can crash on deep nesting in a thread with a
-# small stack, and takes far more memory than the text for long lists of lists.
+# and offsets are lists: once its strings are left out, its brackets must read {, then
+# any number of {...} holding only [] pairs, then }. A header whose brackets nest any
+# other way is refused before it is parsed, since Python's parser can crash on deep
+# nesting in a thread with a small stack, and takes far more memory than the text for
+# long lists of lists. Reading stays a little stricter than the format in places that
+# do not change any count: for instance, null __metadata__ is refused.
 _BRACKETS_OF_A_HEADER = re.compile(r"\{(?:\{(?:\[\])*+\})*+\}")
 # A JSON string, or a run of characters that are neither brackets nor quotes: removing
 # every match leaves only the brackets outside strings. A string runs from a quote over
@@ -35,6 +36,10 @@ _BRACKETS_OF_A_HEADER = re.compile(r"\{(?:\{(?:\[\])*+\})*+\}")
 # memory still grows with the number of matches, which re.sub keeps until it joins them:
 # about 300 MB for a header of 50 MB made of nothing but tiny strings.
 _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
+
+# Opening with this flag does not wait for a writer to come to a named pipe. Windows has
+# no such flag, and its named pipes do not live among the files.
+_WITHOUT_WAITING = getattr(os, "O_NONBLOCK", 0)
 
 # Names longer than this are cut short in messages, so a damaged file cannot make one huge.
 _LONGEST_NAME = 80
@@ -68,9 +73,9 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
     of a byte come from four different rows in the published models; for counting them,
     which ones they are does not matter.
 
-    The path must lead to a regular file, which can be read from any place: a pipe is
-    refused with InvalidFileError. A file that cannot be opened at all, such as a
-    folder or one without permission to read, raises the usual OSError.
+    The path must lead to a regular file, which can be read from any place: a pipe or a
+    folder is refused with InvalidFileError. A path that cannot be opened at all, such as
+    a missing file or one without permission to read, raises the usual OSError.
 
     Example:
         >>> import json, struct, tempfile
@@ -86,12 +91,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> import os; os.remove(file.name)
 
     """
-    # Checked before opening, since opening a named pipe waits for a writer, and again on
-    # what was opened, in case the path changed in between.
-    _refuse_irregular(Path(path).stat())
-    with open(path, "rb") as file:  # noqa: PTH123
+    with _open_regular(path) as file:
         opened = os.fstat(file.fileno())
-        _refuse_irregular(opened)
         header = _header(file)
         start = file.tell()
         size = opened.st_size - start
@@ -104,11 +105,19 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         }
 
 
-def _refuse_irregular(status: os.stat_result) -> None:
-    """Refuse anything but a regular file: a pipe cannot be read from a given place."""
-    if not stat.S_ISREG(status.st_mode):
+def _open_regular(path: str | os.PathLike[str]) -> BinaryIO:
+    """Open a regular file for reading; refuse anything else, such as a pipe or a folder.
+
+    Opening without blocking means a named pipe with no writer is refused at once rather
+    than waited on, and checking what was opened, not what the path named a moment
+    before, leaves no gap in which the path could be swapped.
+    """
+    descriptor = os.open(path, os.O_RDONLY | _WITHOUT_WAITING)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
         msg = "the path does not lead to a regular file"
         raise InvalidFileError(msg)
+    return os.fdopen(descriptor, "rb")
 
 
 def _bytes(count: int) -> str:
@@ -180,6 +189,8 @@ def _parse(text: str) -> dict[str, object]:
             text, object_pairs_hook=_names_once, parse_constant=_refuse_constant
         )
     except InvalidFileError:
+        # Raised by the hooks: InvalidFileError is a ValueError too, and the next clause
+        # would hide its message.
         raise
     except ValueError:
         # Not JSON, or a number with more digits than Python reads.
