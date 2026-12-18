@@ -148,15 +148,32 @@ layers = read_safetensors("model.safetensors")
 model = sum(layers.values(), Weights(plus=0, zeros=0, minus=0))
 ```
 
-For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), this takes
-about ten seconds on a laptop and finds:
+For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it finds
+2,084,044,800 ternary weights in 210 tensors:
 
-- 2,084,044,800 ternary weights in 210 tensors: 42.2% zeros, 28.9% ones and 28.9% minus
-  ones, so close to half of all the operations an input needs are skipped.
-- From 36% zeros (the value projections of some attention layers) to 60% (the
-  feed-forward layers of layer 1): an average hides how much they differ.
-- 521,011,200 bytes in the file, at 2 bits a weight, against 412,891,608 bytes for
-  `least_bits`, close to the 0.4 GB of memory the model's technical report gives.
+```python
+>>> from morrigan import TWO_BITS
+>>> model = Weights(plus=602_187_821, zeros=879_693_294, minus=602_163_685)
+>>> model.count
+2084044800
+>>> model.bits(TWO_BITS) // 8
+521011200
+>>> model.least_bits
+3303132858
+
+```
+
+- 42.2% of the weights are zeros, 28.9% ones and 28.9% minus ones, so about two in five
+  of the additions an input needs in these tensors are skipped. The rest of the model,
+  such as the embeddings, the attention scores between words and the final comparison
+  with the whole vocabulary, is not ternary and is not counted.
+- Zeros range from 36% (the value projections of some attention layers) to 60% (the
+  feed-forward tensors of `model.layers.1`, the second layer): an average hides how much
+  they differ.
+- The file stores the weights in 521,011,200 bytes, at 2 bits a weight. The fewest
+  possible, 3,303,132,858 bits, are 412,891,608 bytes rounded up to whole bytes, close to
+  the 0.4 GB of non-embedding memory in Table 1 of the
+  [BitNet b1.58 2B4T Technical Report](https://arxiv.org/abs/2504.12285).
 
 ## What Morrigan promises, and what it does not
 
