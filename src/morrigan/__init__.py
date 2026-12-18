@@ -1,5 +1,46 @@
-"""Count exactly what ternary weights cost: bits, operations and energy."""
+"""Count exactly what ternary weights cost: bits, operations and energy.
+
+A ternary weight is -1, 0 or 1, so passing an input through it needs no multiplication:
+add, subtract or skip. Morrigan counts what that saves, exactly: the bits the weights
+take in each way of storing them, the fewest bits any way can use, and the operations
+one input costs, next to those of as many ordinary weights.
+"""
+
+from morrigan._errors import InvalidNumberError, MorriganError, NotTernaryError
+from morrigan._packing import (
+    FIVE_PER_BYTE,
+    FLOAT16,
+    FLOAT32,
+    INT8,
+    TQ1_0,
+    TQ2_0,
+    TWO_BITS,
+    Packing,
+    least_bits,
+)
+from morrigan._weights import Operations, Weights
 
 __version__ = "0.1.0.dev0"
 
-__all__ = ["__version__"]
+__all__ = [
+    "FIVE_PER_BYTE",
+    "FLOAT16",
+    "FLOAT32",
+    "INT8",
+    "TQ1_0",
+    "TQ2_0",
+    "TWO_BITS",
+    "InvalidNumberError",
+    "MorriganError",
+    "NotTernaryError",
+    "Operations",
+    "Packing",
+    "Weights",
+    "__version__",
+    "least_bits",
+]
+
+# Report errors as `morrigan.X` in tracebacks rather than `morrigan._errors.X`.
+for _error in (MorriganError, NotTernaryError, InvalidNumberError):
+    _error.__module__ = __name__
+del _error

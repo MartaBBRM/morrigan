@@ -1,0 +1,172 @@
+"""Counting ternary weights, and what storing and using them costs."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Self
+
+from morrigan._errors import InvalidNumberError, NotTernaryError
+from morrigan._numbers import Number, exact, whole
+from morrigan._packing import Packing, least_bits
+
+_TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
+
+
+@dataclass(frozen=True, slots=True)
+class Operations:
+    """What one pass of an input through some weights costs, counted operation by operation.
+
+    Each output starts from zero and every weight adds its share to it: a weight of 1
+    adds the input, -1 subtracts it and 0 is skipped. An ordinary weight multiplies the
+    input and adds the product. Scaling the outputs afterwards is not counted.
+
+    Example:
+        >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
+        Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
+
+    """
+
+    additions: int
+    subtractions: int
+    multiplications: int
+    skipped: int
+
+    def __post_init__(self) -> None:
+        """Read every count as a whole number of zero or more."""
+        for name in ("additions", "subtractions", "multiplications", "skipped"):
+            object.__setattr__(self, name, whole(getattr(self, name), name))
+
+    def energy(self, *, add: Number, multiply: Number) -> Fraction:
+        """Return the energy of these operations, given what one of each costs.
+
+        A subtraction costs what an addition does, and a skipped weight costs nothing.
+        The costs are yours to give, in any unit; the result is in that unit, exactly.
+
+        Example:
+            >>> ops = Operations(additions=2, subtractions=1, multiplications=4, skipped=0)
+            >>> ops.energy(add=1, multiply=10)
+            Fraction(43, 1)
+
+        """
+        per_add = exact(add, "add")
+        per_multiply = exact(multiply, "multiply")
+        for name, cost in (("add", per_add), ("multiply", per_multiply)):
+            if cost < 0:
+                msg = f"{name} must cost zero or more, not {cost}"
+                raise InvalidNumberError(msg)
+        return (self.additions + self.subtractions) * per_add + self.multiplications * per_multiply
+
+
+@dataclass(frozen=True, slots=True)
+class Weights:
+    """Ternary weights, known by how many are 1, 0 and -1.
+
+    For a large model, count them with your own tools and give the counts; for a few, let
+    `Weights.of` count them.
+
+    Example:
+        >>> Weights(plus=2, zeros=4, minus=2)
+        Weights(plus=2, zeros=4, minus=2)
+
+    """
+
+    plus: int
+    zeros: int
+    minus: int
+
+    def __post_init__(self) -> None:
+        """Read every count as a whole number of zero or more."""
+        for name in ("plus", "zeros", "minus"):
+            object.__setattr__(self, name, whole(getattr(self, name), name))
+
+    @classmethod
+    def of(cls, values: Iterable[Number]) -> Self:
+        """Count the weights in `values`, each exactly -1, 0 or 1.
+
+        Any number whose exact value is -1, 0 or 1 is taken, so 1.0 or a NumPy integer
+        counts as 1, while 0.5 is refused. A NumPy array is taken once flattened with
+        ``ravel()``: its rows are arrays, not numbers. Order does not matter, but every
+        weight does, so a set or a mapping, which would merge or hide them, is refused.
+
+        Example:
+            >>> Weights.of([1, 0, -1, 0, 1, -1, 0, 0])
+            Weights(plus=2, zeros=4, minus=2)
+
+        """
+        if isinstance(values, (str, bytes, bytearray, AbstractSet, Mapping)):
+            msg = f"values must be a collection of weights, not {type(values).__name__}"
+            raise TypeError(msg)
+        counts = {-1: 0, 0: 0, 1: 0}
+        for position, value in enumerate(values):
+            name = f"weight at position {position}"
+            weight = _TERNARY.get(exact(value, name))
+            if weight is None:
+                msg = f"{name} is {value}, not -1, 0 or 1"
+                raise NotTernaryError(msg)
+            counts[weight] += 1
+        return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])
+
+    @property
+    def count(self) -> int:
+        """How many weights there are.
+
+        Example:
+            >>> Weights(plus=2, zeros=4, minus=2).count
+            8
+
+        """
+        return self.plus + self.zeros + self.minus
+
+    @property
+    def least_bits(self) -> int:
+        """The fewest bits any way of storing these weights can use.
+
+        Example:
+            >>> Weights(plus=2, zeros=1, minus=2).least_bits
+            8
+
+        """
+        return least_bits(self.count)
+
+    def bits(self, packing: Packing) -> int:
+        """Return how many bits these weights take when stored as `packing`.
+
+        Example:
+            >>> from morrigan import FIVE_PER_BYTE
+            >>> Weights(plus=2, zeros=4, minus=2).bits(FIVE_PER_BYTE)
+            16
+
+        """
+        if not isinstance(packing, Packing):
+            msg = f"packing must be a Packing, not {type(packing).__name__}"
+            raise TypeError(msg)
+        return packing.bits_for(self.count)
+
+    @property
+    def operations(self) -> Operations:
+        """What one input costs to pass through these weights.
+
+        Example:
+            >>> Weights(plus=2, zeros=4, minus=2).operations
+            Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
+
+        """
+        return Operations(
+            additions=self.plus, subtractions=self.minus, multiplications=0, skipped=self.zeros
+        )
+
+    @property
+    def dense_operations(self) -> Operations:
+        """What one input would cost to pass through as many ordinary weights.
+
+        Example:
+            >>> Weights(plus=2, zeros=4, minus=2).dense_operations
+            Operations(additions=8, subtractions=0, multiplications=8, skipped=0)
+
+        """
+        return Operations(
+            additions=self.count, subtractions=0, multiplications=self.count, skipped=0
+        )
