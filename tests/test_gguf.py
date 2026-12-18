@@ -12,6 +12,9 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
+# Red until a value past the end of the file gets the same message wherever it is.
+_OTHER_MESSAGE_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
+
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
@@ -401,13 +404,12 @@ class TestDamagedFiles:
             "the header claims 2 metadata entries, more than the file can hold"
         )
 
+    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_longer_than_the_rest_of_the_file(self, tmp_path: Path) -> None:
         value = struct.pack("<Q", 2**63) + bytes(16)
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _TEXT, value)
 
-        assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            "the header has a text longer than the rest of the file"
-        )
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
 
     @pytest.mark.parametrize(
         "content",
@@ -464,11 +466,12 @@ class TestDamagedFiles:
         ],
         ids=["full", "empty"],
     )
+    @_OTHER_MESSAGE_YET
     def test_refuses_an_array_of_arrays(self, tmp_path: Path, value: bytes) -> None:
         entries = [_entry("a", _ARRAY, value), _entry("b", _UINT8, b"\x01")]
 
         assert _refused(_write(tmp_path / "m.gguf", _gguf([], entries=entries))) == (
-            "metadata 'a' is an array of arrays, which GGUF files do not hold"
+            "metadata 'a' is an array of arrays, which llama.cpp does not load"
         )
 
     def test_refuses_a_metadata_key_given_twice(self, tmp_path: Path) -> None:
@@ -500,32 +503,31 @@ class TestDamagedFiles:
             "metadata 'odd' has a value of unknown type 13"
         )
 
-    @pytest.mark.parametrize(("kind", "size"), [(_UINT8, 1), (_UINT64, 8), (_TEXT, 8)])
-    def test_refuses_an_array_longer_than_the_rest_of_the_file(
+    @_OTHER_MESSAGE_YET
+    @pytest.mark.parametrize(("kind", "size"), [(_UINT8, 1), (_UINT64, 8)])
+    def test_refuses_an_array_of_numbers_longer_than_the_rest(
         self, tmp_path: Path, kind: int, size: int
     ) -> None:
-        # Room for exactly 4 of the smallest items: an array of 5 cannot fit.
+        # Room for exactly 4 items: an array of 5 cannot fit.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
         content += _entry("long", _ARRAY, struct.pack("<IQ", kind, 5)) + bytes(4 * size)
 
-        assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            "metadata 'long' has an array longer than the rest of the file"
-        )
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
 
+    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_longer_than_the_rest_after_other_values(self, tmp_path: Path) -> None:
         # Room for the 8 bytes of the number, then for a text 1 byte shorter than claimed.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("n", _UINT64, bytes(8))
         content += _entry("t", _TEXT, struct.pack("<Q", 4) + b"abc")
 
-        assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            "the header has a text longer than the rest of the file"
-        )
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
 
     def test_refuses_a_file_of_nothing_but_gguf(self, tmp_path: Path) -> None:
         assert _refused(_write(tmp_path / "m.gguf", b"GGUF")) == "the file ended inside its header"
 
     def test_refuses_an_array_of_texts_just_too_long_for_the_rest(self, tmp_path: Path) -> None:
-        # 5 texts take at least 40 bytes, and only 39 are left.
+        # 5 texts take at least 40 bytes, and only 39 are left. This is checked before the
+        # texts are read, so a damaged count cannot run a long loop.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
         content += _entry("texts", _ARRAY, struct.pack("<IQ", _TEXT, 5)) + bytes(39)
 
@@ -533,13 +535,12 @@ class TestDamagedFiles:
             "metadata 'texts' has an array longer than the rest of the file"
         )
 
+    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_in_an_array_longer_than_the_rest(self, tmp_path: Path) -> None:
         value = struct.pack("<IQ", _TEXT, 1) + struct.pack("<Q", 100)
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _ARRAY, value) + bytes(99)
 
-        assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            "the header has a text longer than the rest of the file"
-        )
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
 
     @pytest.mark.parametrize("kind", [_UINT8, _UINT64, 5, _TEXT])
     def test_refuses_an_alignment_that_is_not_a_32_bit_unsigned_number(
