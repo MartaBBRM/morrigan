@@ -67,6 +67,20 @@ def beyond_the_data(name: str, size: int) -> InvalidFileError:
     )
 
 
+def begins_inside(second: str, begin: int, first: str) -> InvalidFileError:
+    """Make the error for tensor `second`, which begins at byte `begin` inside `first`."""
+    return InvalidFileError(
+        f"tensor {shown(second)} begins at byte {begin}, inside tensor {shown(first)}"
+    )
+
+
+def refuse_unused(begin: int, end: int) -> None:
+    """Refuse bytes of the data, from `begin` up to `end`, that belong to no tensor."""
+    if begin < end:
+        msg = f"bytes {begin} to {end} of the data belong to no tensor"
+        raise InvalidFileError(msg)
+
+
 def shown(name: str) -> str:
     """Show a tensor's name in a message, cut short if it is long: names come from the file."""
     if len(name) > _LONGEST_NAME:

@@ -5,16 +5,18 @@ from __future__ import annotations
 import os
 from collections import Counter
 from itertools import pairwise
-from typing import TYPE_CHECKING, BinaryIO, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 
 from morrigan._errors import InvalidFileError
 from morrigan._files import (
     amount,
+    begins_inside,
     beyond_the_data,
     count_packed,
     four_to_a_byte,
     opened,
     pieces,
+    refuse_unused,
     shown,
 )
 
@@ -350,8 +352,8 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
     would belong to none. The size of other tensors depends on types Morrigan does not
     read, so after them only the order is checked.
     """
-    if tensors and tensors[0].offset:
-        _refuse_unused(0, tensors[0].offset)
+    if tensors:
+        refuse_unused(0, tensors[0].offset)
     for tensor in tensors:
         if tensor.offset % alignment:
             msg = (
@@ -372,19 +374,8 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
             continue
         end = first.offset + first.size
         if second.offset < end:
-            msg = (
-                f"tensor {shown(second.name)} begins at byte {second.offset},"
-                f" inside tensor {shown(first.name)}"
-            )
-            raise InvalidFileError(msg)
-        if second.offset > _padded(end, alignment):
-            _refuse_unused(_padded(end, alignment), second.offset)
-
-
-def _refuse_unused(begin: int, end: int) -> NoReturn:
-    """Refuse bytes of the data, from `begin` up to `end`, that belong to no tensor."""
-    msg = f"bytes {begin} to {end} of the data belong to no tensor"
-    raise InvalidFileError(msg)
+            raise begins_inside(second.name, second.offset, first.name)
+        refuse_unused(_padded(end, alignment), second.offset)
 
 
 def _count(file: BinaryIO, start: int, tensor: _Tensor) -> Weights:

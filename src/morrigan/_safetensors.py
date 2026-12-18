@@ -8,7 +8,15 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError
-from morrigan._files import amount, beyond_the_data, count_packed, opened, shown
+from morrigan._files import (
+    amount,
+    begins_inside,
+    beyond_the_data,
+    count_packed,
+    opened,
+    refuse_unused,
+    shown,
+)
 
 if TYPE_CHECKING:
     import os
@@ -281,24 +289,16 @@ def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:
         (tensor.place.start, tensor.place.stop, name) for name, tensor in tensors.items()
     )
     if not by_place:
-        _refuse_unused(0, size)
+        refuse_unused(0, size)
         return
-    _refuse_unused(0, by_place[0][0])
+    refuse_unused(0, by_place[0][0])
     # Sorted by where they begin, a tensor that shares bytes with any later one shares
     # them with the next one too, so comparing neighbours is enough.
     for (_, end, first), (begin, _, second) in pairwise(by_place):
         if begin < end:
-            msg = f"tensor {shown(second)} begins at byte {begin}, inside tensor {shown(first)}"
-            raise InvalidFileError(msg)
-        _refuse_unused(end, begin)
-    _refuse_unused(by_place[-1][1], size)
-
-
-def _refuse_unused(begin: int, end: int) -> None:
-    """Refuse bytes of the data, from `begin` up to `end`, that belong to no tensor."""
-    if begin < end:
-        msg = f"bytes {begin} to {end} of the data belong to no tensor"
-        raise InvalidFileError(msg)
+            raise begins_inside(second, begin, first)
+        refuse_unused(end, begin)
+    refuse_unused(by_place[-1][1], size)
 
 
 def _whole_numbers(value: object) -> TypeGuard[list[int]]:
