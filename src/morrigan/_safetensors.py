@@ -22,9 +22,11 @@ _HEADER_LIMIT = 100_000_000
 # are lists: three levels. Anything deeper is refused before it is parsed, since Python's
 # parser can crash on deep nesting in a thread with a small stack.
 _DEEPEST = 3
-# Either a whole JSON string or a single character that is not a bracket: removing every
-# match leaves only the brackets outside strings.
-_NOT_A_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[^\[\]{}]')
+# A JSON string, or a run of characters that are neither brackets nor quotes: removing
+# every match leaves only the brackets outside strings. The string part is possessive,
+# so it never goes back over what it matched, and a string left open runs to the end of
+# the text (json refuses such a header right after). Both keep the scan linear.
+_NOT_A_BRACKET = re.compile(r'"(?:[^"\\]|\\[\s\S])*+"?|[^\[\]{}"]+')
 _STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
 
 # Weights are read this many bytes at a time, so a large tensor never fills the memory.

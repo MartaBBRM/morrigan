@@ -266,9 +266,6 @@ class TestNesting:
 
         assert str(caught.value) == "the header cannot be read as JSON"
 
-    # The regular expression went back over an unclosed string full of escaped quotes from
-    # every quote, in time that grew with the square of the header.
-    @pytest.mark.xfail(strict=True, raises=TimeoutError)
     @pytest.mark.usefixtures("no_hang")
     def test_reads_an_unclosed_string_of_escapes_quickly(self, tmp_path: Path) -> None:
         header = b'{"__metadata__": {"k": "' + b'\\"' * 100_000
