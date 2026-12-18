@@ -221,5 +221,7 @@ class TestPuttingWeightsTogether:
         assert sum(layers, Weights(plus=0, zeros=0, minus=0)) == Weights(plus=1, zeros=2, minus=3)
 
     def test_refuses_to_add_something_else(self) -> None:
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError) as caught:
             Weights(plus=1, zeros=0, minus=0) + 1
+
+        assert str(caught.value) == "unsupported operand type(s) for +: 'Weights' and 'int'"
