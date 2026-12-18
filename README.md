@@ -144,8 +144,9 @@ more than computing with them: that is the next section.
 When a model answers one input at a time and its weights do not fit in a cache, every
 weight comes from memory once for each input. `read_energy` gives what that costs, from
 the bits the weights take in a packing and what reading one bit costs, a number you give,
-as for arithmetic. Horowitz (ISSCC 2014) puts moving data to and from DRAM at over 20
-picojoules a bit, at 45 nm:
+as for arithmetic. Horowitz, in
+[Computing's Energy Problem](https://doi.org/10.1109/ISSCC.2014.6757323) (ISSCC 2014), puts
+moving data to and from DRAM at over 20 picojoules a bit, at 45 nm:
 
 ```python
 >>> dram = 20
