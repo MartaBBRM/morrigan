@@ -2,6 +2,7 @@ import json
 import os
 import struct
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -210,30 +211,38 @@ class TestDamagedFiles:
 
 
 # Deeper than any stack holds: from Python 3.14 the depth json can parse depends on the
-# machine's stack, and 100,000 levels parse on some machines. 10 million take 20 or 70 MB,
-# still under the 100 MB that safetensors allows a header.
+# machine's stack, and 100,000 levels parse on some machines. Ten million take 20 or
+# 70 MB, still under the 100 MB that safetensors allows a header, so they are built only
+# while their test runs.
 _TOO_DEEP = 10_000_000
+
+
+def _deep_list() -> bytes:
+    return b"[" * _TOO_DEEP + b"]" * _TOO_DEEP
+
+
+def _deep_object() -> bytes:
+    return b'{"a": ' * _TOO_DEEP + b"1" + b"}" * _TOO_DEEP
+
+
+def _long_number() -> bytes:
+    return b'{"layer": {"dtype": "U8", "shape": [1' + b"0" * 5000 + b"]}}"
 
 
 class TestLimits:
     @pytest.mark.parametrize(
-        ("header", "message"),
+        ("build", "message"),
         [
-            (b"[" * _TOO_DEEP + b"]" * _TOO_DEEP, "the header is nested too deeply to read"),
-            (
-                b'{"a": ' * _TOO_DEEP + b"1" + b"}" * _TOO_DEEP,
-                "the header is nested too deeply to read",
-            ),
-            (
-                b'{"layer": {"dtype": "U8", "shape": [1' + b"0" * 5000 + b"]}}",
-                "the header cannot be read as JSON",
-            ),
+            (_deep_list, "the header is nested too deeply to read"),
+            (_deep_object, "the header is nested too deeply to read"),
+            (_long_number, "the header cannot be read as JSON"),
         ],
         ids=["deep list", "deep object", "number of 5001 digits"],
     )
     def test_refuses_a_header_too_deep_or_too_long_to_read(
-        self, tmp_path: Path, header: bytes, message: str
+        self, tmp_path: Path, build: Callable[[], bytes], message: str
     ) -> None:
+        header = build()
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header)
 
@@ -241,6 +250,22 @@ class TestLimits:
             read_safetensors(path)
 
         assert str(caught.value) == message
+
+    def test_refuses_a_header_whenever_json_runs_out_of_depth(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # How deep json can go depends on the machine; this does not.
+        def too_deep(*_args: object, **_kwargs: object) -> object:
+            msg = "maximum recursion depth exceeded"
+            raise RecursionError(msg)
+
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 1)}, b"\x55")
+        monkeypatch.setattr(json, "loads", too_deep)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header is nested too deeply to read"
 
     def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
         # Written by hand: a JSON object with the same name twice, which json.dumps avoids.
