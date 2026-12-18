@@ -15,6 +15,10 @@ from hypothesis import strategies as st
 import morrigan._safetensors
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_safetensors
 
+# Pipes, /dev/fd, folders opened as files and SIGALRM behave differently on Windows, or are
+# missing there, so the tests that need them run on POSIX systems only.
+_POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
+
 # Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
 _ONE_ZERO_MINUS_ZERO = 0b01_00_01_10
 _FOUR_ZEROS = 0b01_01_01_01
@@ -260,6 +264,7 @@ class TestDamagedFiles:
 
         assert str(caught.value) == f"tensor {shown} has no valid shape"
 
+    @_POSIX_ONLY
     def test_refuses_something_that_is_not_a_regular_file(self) -> None:
         reading, writing = os.pipe()
         text = json.dumps({"layer": _packed([1], 0, 1)}).encode()
@@ -273,6 +278,7 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "the path does not lead to a regular file"
 
+    @_POSIX_ONLY
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_named_pipe_without_waiting(self, tmp_path: Path) -> None:
         path = tmp_path / "model.safetensors"
@@ -291,11 +297,13 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "tensor 'layer' reaches beyond the 1 byte of data"
 
+    @_POSIX_ONLY
     def test_cannot_open_a_folder(self, tmp_path: Path) -> None:
         # Python itself refuses to open a folder as a file, with its own OSError.
         with pytest.raises(IsADirectoryError):
             read_safetensors(tmp_path)
 
+    @_POSIX_ONLY
     def test_closes_what_it_refuses(self, tmp_path: Path) -> None:
         path = tmp_path / "model.safetensors"
         os.mkfifo(path)
@@ -385,6 +393,7 @@ class TestNesting:
 
         assert str(caught.value) == "the header does not nest the way a safetensors header does"
 
+    @_POSIX_ONLY
     @pytest.mark.usefixtures("no_hang")
     def test_reads_an_unclosed_string_of_escapes_quickly(self, tmp_path: Path) -> None:
         header = b'{"__metadata__": {"k": "' + b'\\"' * 100_000
@@ -615,6 +624,7 @@ class TestLimits:
 
         assert str(caught.value) == "tensor 'empty' begins at byte 1, inside tensor 'layer'"
 
+    @_POSIX_ONLY
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_long_shape_quickly(self, tmp_path: Path) -> None:
         path = _write(
@@ -645,6 +655,7 @@ class TestLimits:
 
         assert str(caught.value) == "the file is shorter than its header"
 
+    @_POSIX_ONLY
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
