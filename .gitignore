@@ -1,0 +1,31 @@
+# Environments
+.venv/
+.venv-*/
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+mutants/
+.mutmut-cache
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Private scratch space: never committed
+scratch/

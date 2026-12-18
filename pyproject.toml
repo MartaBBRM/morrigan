@@ -1,0 +1,127 @@
+[project]
+name = "morrigan"
+dynamic = ["version"]
+description = "Count exactly what ternary (-1, 0, +1) weights cost: bits, operations and energy."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Marta Błahuta" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = [
+    "1.58-bit",
+    "balanced ternary",
+    "base-3",
+    "quantization",
+    "ternary neural networks",
+    "ternary weights",
+    "trits",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Source = "https://github.com/MartaBBRM/morrigan"
+Issues = "https://github.com/MartaBBRM/morrigan/issues"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170",
+    "mutmut>=3.10",
+    "mypy>=2.4",
+    "pre-commit>=4.7",
+    "pytest>=9.2",
+    "pytest-cov>=7.1",
+    "pytest-xdist>=3.8",
+    "ruff>=0.17",
+]
+
+[tool.uv]
+# The version is read from __init__.py, so a version bump must reinstall the package.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/morrigan/__init__.py" }]
+
+[build-system]
+requires = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/morrigan/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/morrigan"]
+
+# --- Ruff -------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # conflicts with the formatter
+    "CPY001", # the LICENSE file covers copyright; no per-file headers
+    "D203",   # one-blank-line-before-class (we use D211)
+    "D213",   # multi-line-summary-second-line (we use D212)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "ANN401",  # wrong inputs are passed on purpose, so their parameters take Any
+    "D",       # tests document themselves through their names
+    "INP001",  # tests are collected with --import-mode=importlib
+    "PLR2004", # literal values are the point of a test
+    "S101",    # pytest uses assert
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["morrigan"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+# --- mypy -------------------------------------------------------------------
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
+
+# --- pytest -----------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["src", "tests", "README.md"]
+addopts = ["--doctest-modules", "--doctest-glob=README.md", "--import-mode=importlib", "--strict-markers"]
+xfail_strict = true
+
+# --- coverage ---------------------------------------------------------------
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+exclude_also = ["raise NotImplementedError", "@overload", "if TYPE_CHECKING:"]
+fail_under = 100
+show_missing = true
+skip_covered = true
+
+# --- mutmut -----------------------------------------------------------------
+
+[tool.mutmut]
+source_paths = ["src/morrigan/"]
