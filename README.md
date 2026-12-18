@@ -179,6 +179,29 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
   the 0.4 GB of non-embedding memory in Table 1 of the
   [BitNet b1.58 2B4T Technical Report](https://arxiv.org/abs/2504.12285).
 
+## GGUF files
+
+`read_gguf` does the same for a GGUF file, the format llama.cpp and bitnet.cpp run models
+from. It counts the tensors of two types that keep each weight in 2 bits: TQ2_0,
+llama.cpp's, and I2_S, bitnet.cpp's. The scales stored next to the weights are left out,
+along with every other tensor. TQ1_0, which packs five weights into a byte, cannot be
+counted yet: it raises `NotImplementedError`.
+
+```py
+from morrigan import read_gguf
+
+layers = read_gguf("model.gguf")
+```
+
+Microsoft also publishes BitNet b1.58 2B4T as a
+[GGUF file](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf), with its weights in
+I2_S. `read_gguf` finds the same 210 tensors there, under other names, and the same counts
+as in the safetensors file, tensor by tensor.
+
+GGUF gives each type a number, and programs built on copies of llama.cpp's code use some
+of the numbers above 35 for different types. bitnet.cpp's TL1 and TL2, also ternary, are
+among them, so they are left out. I2_S is 36, a number llama.cpp leaves unused.
+
 ## What Morrigan promises, and what it does not
 
 - Every count is exact: whole numbers for bits and operations, Fractions for energy.
