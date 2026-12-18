@@ -160,6 +160,10 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 521011200
 >>> model.least_bits
 3303132858
+>>> -(-model.least_bits // 8)  # in whole bytes, rounded up
+412891608
+>>> [f"{part / model.count:.1%}" for part in (model.zeros, model.plus, model.minus)]
+['42.2%', '28.9%', '28.9%']
 
 ```
 
@@ -167,9 +171,9 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
   of the additions an input needs in these tensors are skipped. The rest of the model,
   such as the embeddings, the attention scores between words and the final comparison
   with the whole vocabulary, is not ternary and is not counted.
-- Zeros range from 36% (the value projections of some attention layers) to 60% (the
-  feed-forward tensors of `model.layers.1`, the second layer): an average hides how much
-  they differ.
+- Counted tensor by tensor in the same file, zeros range from 36% (the value projections
+  of some attention layers) to 60% (the feed-forward tensors of `model.layers.1`, the
+  second layer): an average hides how much they differ.
 - The file stores the weights in 521,011,200 bytes, at 2 bits a weight. The fewest
   possible, 3,303,132,858 bits, are 412,891,608 bytes rounded up to whole bytes, close to
   the 0.4 GB of non-embedding memory in Table 1 of the
