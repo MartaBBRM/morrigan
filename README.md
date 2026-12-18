@@ -184,8 +184,8 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 `read_gguf` does the same for a GGUF file, the format llama.cpp and bitnet.cpp run models
 from. It counts the tensors of two types that keep each weight in 2 bits: TQ2_0,
 llama.cpp's, and I2_S, bitnet.cpp's. The scales stored next to the weights are left out,
-along with every other tensor. TQ1_0, which packs five weights into a byte, cannot be
-counted yet: it raises `NotImplementedError`.
+along with every other tensor. TQ1_0, which packs most of its weights five to a byte,
+cannot be counted yet: it raises `NotImplementedError`.
 
 ```py
 from morrigan import read_gguf
