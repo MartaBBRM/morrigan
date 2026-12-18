@@ -494,8 +494,6 @@ _NOT_ALL_WEIGHTS = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
 
 
 class TestWeights:
-    # Red until the message names the code for 2: 2 bits whose code is 3 stand for 2.
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     @pytest.mark.parametrize(
         ("kind", "data"),
         [

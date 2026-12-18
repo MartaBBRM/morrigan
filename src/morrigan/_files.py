@@ -25,7 +25,7 @@ _LONGEST_NAME = 80
 CHUNK = 1 << 24
 
 # Each weight takes 2 bits and is stored plus one: 0, 1 and 2 stand for -1, 0 and 1, and
-# 3, both bits set, stands for no weight.
+# 3, both bits set, for 2, which is not ternary.
 _TWO_BITS = 0b11
 
 
@@ -138,11 +138,15 @@ def add_up(seen: Counter[int], weights_of: Callable[[int, str], Weights], name: 
 def four_weights(byte: int, name: str) -> Weights:
     """Give the four weights of a byte, 2 bits apiece, each stored plus one.
 
-    Which weight sits in which 2 bits does not change the count. A byte with both bits of
-    a weight set holds no four weights, and is refused.
+    Which weight sits in which 2 bits does not change the count. Both bits set is the code
+    for 2, as the programs that write these bytes read it: no ternary weight, so a byte
+    with that code is refused.
     """
     codes = [(byte >> shift) & _TWO_BITS for shift in (0, 2, 4, 6)]
     if _TWO_BITS in codes:
-        msg = f"tensor {shown(name)} has a byte {byte:#010b} that does not hold four weights"
+        msg = (
+            f"tensor {shown(name)} has a byte {byte:#010b}"
+            " with the code for 2, not a ternary weight"
+        )
         raise NotTernaryError(msg)
     return Weights.of(code - 1 for code in codes)

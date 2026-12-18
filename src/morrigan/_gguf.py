@@ -192,7 +192,7 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
     tensor of those is refused, but a small one can be counted in the wrong layout.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
-    InvalidFileError, and a byte that does not hold four weights raises NotTernaryError.
+    InvalidFileError, and a byte with the code for 2 raises NotTernaryError.
     The path must lead to a regular file; a pipe is refused with InvalidFileError, and a
     path that cannot be opened as a file at all raises the usual OSError.
 
