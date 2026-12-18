@@ -137,6 +137,18 @@ class TestPacking:
     def test_a_partial_last_block_takes_a_whole_block(self) -> None:
         assert FIVE_PER_BYTE.bits_for(11) == 24
 
+    # Red until morrigan has PTQ1_0: looked up by name, so that its absence fails the
+    # test rather than the import of the whole module.
+    @pytest.mark.xfail(strict=True, raises=KeyError)
+    def test_ptq1_0_has_its_published_size(self) -> None:
+        ptq1_0 = vars(morrigan)["PTQ1_0"]
+
+        assert (ptq1_0.name, ptq1_0.weights, ptq1_0.bits) == ("PTQ1_0", 128, 224)
+
+    @pytest.mark.xfail(strict=True, raises=KeyError)
+    def test_a_partial_block_of_ptq1_0_takes_28_bytes(self) -> None:
+        assert vars(morrigan)["PTQ1_0"].bits_for(129) == 448
+
     def test_no_weights_take_no_bits(self) -> None:
         assert TQ2_0.bits_for(0) == 0
 
