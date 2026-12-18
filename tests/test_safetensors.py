@@ -283,10 +283,8 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "the path does not lead to a regular file"
 
-    @pytest.mark.usefixtures("int_digits_limit")
     def test_keeps_huge_offsets_out_of_a_message(self, tmp_path: Path) -> None:
-        sys.set_int_max_str_digits(0)
-        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 10**5000)}, b"\x55")
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 10**19)}, b"\x55")
 
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
@@ -298,6 +296,38 @@ class TestDamagedFiles:
             read_safetensors(tmp_path)
 
         assert str(caught.value) == "the path does not lead to a regular file"
+
+    def test_closes_what_it_refuses(self, tmp_path: Path) -> None:
+        path = tmp_path / "model.safetensors"
+        os.mkfifo(path)
+        before = len(list(Path("/dev/fd").iterdir()))
+
+        with pytest.raises(InvalidFileError):
+            read_safetensors(path)
+
+        assert len(list(Path("/dev/fd").iterdir())) == before
+
+    # A name with a lone surrogate was taken, though it cannot be written as UTF-8.
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    @pytest.mark.parametrize(
+        "header",
+        [
+            b'{"\\ud800": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}',
+            (
+                b'{"__metadata__": {"k": "\\udfff"}, '
+                b'"layer": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}'
+            ),
+        ],
+        ids=["in a name", "in metadata"],
+    )
+    def test_refuses_text_that_is_not_unicode(self, tmp_path: Path, header: bytes) -> None:
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header has text with a lone surrogate"
 
     def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
@@ -444,8 +474,9 @@ class TestUnusedParts:
             (["format", "pt"], "the header does not nest the way a safetensors header does"),
             ({"format": 1}, "the header's __metadata__ is not an object of text"),
             ("pt", "the header's __metadata__ is not an object of text"),
+            (None, "the header's __metadata__ is not an object of text"),
         ],
-        ids=["a list", "a number", "text alone"],
+        ids=["a list", "a number", "text alone", "null"],
     )
     def test_refuses_metadata_that_is_not_text(
         self, tmp_path: Path, metadata: Any, message: str
@@ -489,10 +520,13 @@ class TestLimits:
 
         assert str(caught.value) == message
 
+    # With Python's limit on digits lifted, json read every digit, in time that grows
+    # with the square of their number; offsets and sizes never need more than 20.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
     @pytest.mark.usefixtures("int_digits_limit")
-    def test_refuses_a_number_too_long_to_read(self, tmp_path: Path) -> None:
-        # Python's default limit, whatever PYTHONINTMAXSTRDIGITS says.
-        sys.set_int_max_str_digits(4300)
+    @pytest.mark.parametrize("limit", [0, 4300], ids=["no limit", "default limit"])
+    def test_refuses_a_number_too_long_to_read(self, tmp_path: Path, limit: int) -> None:
+        sys.set_int_max_str_digits(limit)
         header = _long_number()
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header)
@@ -500,7 +534,7 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "the header cannot be read as JSON"
+        assert str(caught.value) == "the header has a number of more than 20 digits"
 
     def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
         # Written by hand: a JSON object with the same name twice, which json.dumps avoids.
@@ -588,6 +622,27 @@ class TestLimits:
             read_safetensors(path)
 
         assert str(caught.value) == "tensor 'layer' has a byte count that does not match its shape"
+
+    # The size came out negative, and the message spoke of the -2 bytes of data.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_a_file_that_shrank_while_being_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 1)}, b"\x55")
+        real_fstat = os.fstat
+
+        def shorter(descriptor: int) -> os.stat_result:
+            # As if the file were cut inside its header after its size was read.
+            fields = list(real_fstat(descriptor))
+            fields[6] -= 3  # st_size
+            return os.stat_result(fields)
+
+        monkeypatch.setattr(os, "fstat", shorter)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the file is shorter than its header"
 
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
