@@ -209,13 +209,19 @@ class TestDamagedFiles:
             read_safetensors(tmp_path / "missing.safetensors")
 
 
+# Deeper than any stack holds: from Python 3.14 the depth json can parse depends on the
+# machine's stack, and 100,000 levels parse on some machines. 10 million take 20 or 70 MB,
+# still under the 100 MB that safetensors allows a header.
+_TOO_DEEP = 10_000_000
+
+
 class TestLimits:
     @pytest.mark.parametrize(
         ("header", "message"),
         [
-            (b"[" * 100_000 + b"]" * 100_000, "the header is nested too deeply to read"),
+            (b"[" * _TOO_DEEP + b"]" * _TOO_DEEP, "the header is nested too deeply to read"),
             (
-                b'{"a": ' * 100_000 + b"1" + b"}" * 100_000,
+                b'{"a": ' * _TOO_DEEP + b"1" + b"}" * _TOO_DEEP,
                 "the header is nested too deeply to read",
             ),
             (
