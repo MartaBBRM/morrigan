@@ -494,6 +494,8 @@ _NOT_ALL_WEIGHTS = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
 
 
 class TestWeights:
+    # Red until the message names the code for 2: 2 bits whose code is 3 stand for 2.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
     @pytest.mark.parametrize(
         ("kind", "data"),
         [
@@ -504,7 +506,7 @@ class TestWeights:
         ],
         ids=["I2_S", "TQ2_0", "Q2_0", "PQ2_0"],
     )
-    def test_refuses_a_byte_that_does_not_hold_four_weights(
+    def test_refuses_a_byte_with_the_code_for_2(
         self, tmp_path: Path, kind: int, data: bytes
     ) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], kind, 0)], data))
@@ -513,7 +515,8 @@ class TestWeights:
             read_gguf(path)
 
         assert (
-            str(caught.value) == "tensor 'w' has a byte 0b01010111 that does not hold four weights"
+            str(caught.value)
+            == "tensor 'w' has a byte 0b01010111 with the code for 2, not a ternary weight"
         )
 
     @pytest.mark.parametrize("byte", range(256))

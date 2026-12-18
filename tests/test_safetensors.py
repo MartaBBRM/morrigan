@@ -111,14 +111,16 @@ class TestCounting:
 
         assert read_safetensors(path) == {"layer": Weights(plus=5, zeros=10, minus=5)}
 
-    def test_refuses_a_byte_that_does_not_hold_four_weights(self, tmp_path: Path) -> None:
+    # Red until the message names the code for 2.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_a_byte_with_the_code_for_2(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"layer": _packed([2], 0, 2)}, b"\x55\x57")
 
         with pytest.raises(NotTernaryError) as caught:
             read_safetensors(path)
 
         assert str(caught.value) == (
-            "tensor 'layer' has a byte 0b01010111 that does not hold four weights"
+            "tensor 'layer' has a byte 0b01010111 with the code for 2, not a ternary weight"
         )
 
 
