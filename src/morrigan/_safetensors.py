@@ -22,16 +22,17 @@ _CHUNK = 1 << 24
 
 _PACKED = "U8"
 
-# Each weight takes 2 bits and is stored plus one: 0, 1 and 2 stand for -1, 0 and 1.
-_MINUS, _ZERO, _PLUS, _NOT_A_WEIGHT = range(4)
+# Each weight takes 2 bits and is stored plus one: 0, 1 and 2 stand for -1, 0 and 1, and
+# 3, both bits set, stands for no weight.
+_TWO_BITS = 0b11
 
 
 def _weights_in_byte(byte: int) -> Weights | None:
     """Return the four weights packed in `byte`, or None if it holds something else."""
-    codes = [(byte >> shift) & _NOT_A_WEIGHT for shift in (0, 2, 4, 6)]
-    if _NOT_A_WEIGHT in codes:
+    codes = [(byte >> shift) & _TWO_BITS for shift in (0, 2, 4, 6)]
+    if _TWO_BITS in codes:
         return None
-    return Weights(plus=codes.count(_PLUS), zeros=codes.count(_ZERO), minus=codes.count(_MINUS))
+    return Weights.of(code - 1 for code in codes)
 
 
 def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
