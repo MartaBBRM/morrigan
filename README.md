@@ -106,8 +106,8 @@ Energy depends on the chip, so Morrigan does not guess it: give it what one addi
 one multiplication cost, in any unit, and it adds them up exactly. A subtraction costs
 what an addition does, and a skipped weight costs nothing.
 
-For example, with the estimates for a 7 nm chip that papers on ternary networks quote
-from Horowitz (ISSCC 2014) and Zhang et al. (2022), in picojoules: 8-bit integer
+For example, with the estimates for a 7 nm chip that papers on ternary networks give,
+citing Horowitz (ISSCC 2014) and Zhang et al. (2022), in picojoules: 8-bit integer
 addition 0.007 and multiplication 0.07; 16-bit float addition 0.16 and multiplication
 0.34. Here is one input through the ternary layer, and through as many ordinary
 weights, both computing with 8-bit integers:
@@ -166,7 +166,8 @@ About 682 microjoules to read the layer at 2 bits a weight for one input, agains
 microjoules for its ternary arithmetic and 3.9 for as many ordinary weights in 8-bit
 integers: some 2,300 and 180 times more, and twice that with the higher DRAM figure. All
 these costs come from the same table and the same generation of chips, so they can be
-compared, as the rough estimates the table says they are.
+compared, as the rough estimates the table says they are. They are higher than the 7 nm
+figures of the section before, which come from elsewhere: compare costs from one source.
 
 Comparing packings needs no cost at all: at any cost a bit, storing these weights in the
 fewest bits possible would read this much less than storing them at 2 bits a weight:
