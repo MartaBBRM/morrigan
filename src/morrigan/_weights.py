@@ -109,6 +109,10 @@ class Weights:
             counts[weight] += 1
         return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])
 
+    def __add__(self, other: object) -> Weights:
+        """Put two sets of weights together, such as two layers of a model."""
+        raise NotImplementedError
+
     @property
     def count(self) -> int:
         """How many weights there are.

@@ -207,3 +207,20 @@ def test_counting_finds_every_weight_once(values: list[int]) -> None:
     assert Weights.of(values) == Weights(
         plus=values.count(1), zeros=values.count(0), minus=values.count(-1)
     )
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+class TestPuttingWeightsTogether:
+    def test_adds_each_count(self) -> None:
+        total = Weights(plus=1, zeros=2, minus=3) + Weights(plus=10, zeros=20, minus=30)
+
+        assert total == Weights(plus=11, zeros=22, minus=33)
+
+    def test_sums_the_layers_of_a_model(self) -> None:
+        layers = [Weights(plus=1, zeros=0, minus=0), Weights(plus=0, zeros=2, minus=3)]
+
+        assert sum(layers, Weights(plus=0, zeros=0, minus=0)) == Weights(plus=1, zeros=2, minus=3)
+
+    def test_refuses_to_add_something_else(self) -> None:
+        with pytest.raises(TypeError):
+            Weights(plus=1, zeros=0, minus=0) + 1
