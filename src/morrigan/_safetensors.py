@@ -6,7 +6,8 @@ import json
 import math
 import os
 from collections import Counter
-from typing import TYPE_CHECKING, BinaryIO, TypeGuard
+from itertools import pairwise
+from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
 from morrigan._weights import Weights
@@ -61,14 +62,24 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         header = _header(file)
         start = file.tell()
         size = os.fstat(file.fileno()).st_size - start
-        entries = {
-            name: _entry(name, entry) for name, entry in header.items() if name != "__metadata__"
+        tensors = {
+            name: _tensor(name, entry, size)
+            for name, entry in header.items()
+            if name != "__metadata__"
         }
+        _refuse_shared_bytes(tensors)
         return {
-            name: _count(file, start, _offsets(name, entry, size), name)
-            for name, entry in entries.items()
-            if entry["dtype"] == _PACKED
+            name: _count(file, start, tensor.place, name)
+            for name, tensor in tensors.items()
+            if tensor.packed
         }
+
+
+class _Tensor(NamedTuple):
+    """Where a tensor lies in the data, and whether it holds packed ternary weights."""
+
+    packed: bool
+    place: range
 
 
 def _header(file: BinaryIO) -> Mapping[str, object]:
@@ -86,9 +97,15 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
         msg = f"the header claims {length} bytes, but the file ends after {len(text)}"
         raise InvalidFileError(msg)
     try:
-        header = json.loads(text)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        msg = "the header is not valid JSON"
+        header = json.loads(text, object_pairs_hook=_names_once)
+    except InvalidFileError:
+        raise
+    except RecursionError:
+        msg = "the header is nested too deeply to read"
+        raise InvalidFileError(msg) from None
+    except ValueError:
+        # Not JSON, not UTF-8 text, or a number with more digits than Python reads.
+        msg = "the header cannot be read as JSON"
         raise InvalidFileError(msg) from None
     if not isinstance(header, dict):
         msg = "the header is not a JSON object"
@@ -96,21 +113,23 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
     return header
 
 
-def _entry(name: str, entry: object) -> dict[str, object]:
-    """Return the description of one tensor, checked to have a dtype."""
+def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Build a JSON object, refusing a name given twice: the last would hide the first."""
+    built: dict[str, object] = {}
+    for name, value in pairs:
+        if name in built:
+            msg = f"the header names {name!r} twice"
+            raise InvalidFileError(msg)
+        built[name] = value
+    return built
+
+
+def _tensor(name: str, entry: object, size: int) -> _Tensor:
+    """Check the description of one tensor and return where it lies."""
     if not isinstance(entry, dict) or not isinstance(entry.get("dtype"), str):
         msg = f"tensor {name!r} has no dtype"
         raise InvalidFileError(msg)
-    return entry
-
-
-def _offsets(name: str, entry: dict[str, object], size: int) -> range:
-    """Return where a packed tensor lies in the data, checked against its shape."""
-    shape = entry.get("shape")
     offsets = entry.get("data_offsets")
-    if not _whole_numbers(shape):
-        msg = f"tensor {name!r} has no valid shape"
-        raise InvalidFileError(msg)
     if not _whole_numbers(offsets) or len(offsets) != 2:  # noqa: PLR2004
         msg = f"tensor {name!r} has no valid data_offsets"
         raise InvalidFileError(msg)
@@ -118,13 +137,35 @@ def _offsets(name: str, entry: dict[str, object], size: int) -> range:
     if not begin <= end <= size:
         msg = f"tensor {name!r} lies at bytes {begin} to {end}, outside the {size} bytes of data"
         raise InvalidFileError(msg)
-    if end - begin != math.prod(shape):
-        msg = (
-            f"tensor {name!r} has shape {shape}, so {math.prod(shape)} bytes, "
-            f"but takes {end - begin}"
-        )
+    packed = entry["dtype"] == _PACKED
+    if packed:
+        _check_shape(name, entry.get("shape"), end - begin)
+    return _Tensor(packed=packed, place=range(begin, end))
+
+
+def _check_shape(name: str, shape: object, taken: int) -> None:
+    """Check that a packed tensor takes one byte for each element of its shape."""
+    if not _whole_numbers(shape):
+        msg = f"tensor {name!r} has no valid shape"
         raise InvalidFileError(msg)
-    return range(begin, end)
+    if taken != math.prod(shape):
+        msg = f"tensor {name!r} has shape {shape}, so {math.prod(shape)} bytes, but takes {taken}"
+        raise InvalidFileError(msg)
+
+
+def _refuse_shared_bytes(tensors: Mapping[str, _Tensor]) -> None:
+    """Refuse two tensors that claim the same bytes: their weights would count twice."""
+    by_place = sorted(
+        (tensor.place.start, tensor.place.stop, name)
+        for name, tensor in tensors.items()
+        if tensor.place
+    )
+    # Sorted by where they begin, a tensor that shares bytes with any later one shares
+    # them with the next one too, so comparing neighbours is enough.
+    for (_, end, first), (begin, _, second) in pairwise(by_place):
+        if begin < end:
+            msg = f"tensors {first!r} and {second!r} claim the same bytes"
+            raise InvalidFileError(msg)
 
 
 def _whole_numbers(value: object) -> TypeGuard[list[int]]:
@@ -143,6 +184,9 @@ def _count(file: BinaryIO, start: int, place: range, name: str) -> Weights:
     left = len(place)
     while left:
         piece = file.read(min(left, _CHUNK))
+        if not piece:
+            msg = f"the file ended before tensor {name!r} did"
+            raise InvalidFileError(msg)
         seen.update(piece)
         left -= len(piece)
     plus = zeros = minus = 0

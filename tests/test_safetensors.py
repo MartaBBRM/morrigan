@@ -124,8 +124,8 @@ class TestDamagedFiles:
                 struct.pack("<Q", 10) + b"{}",
                 "the header claims 10 bytes, but the file ends after 2",
             ),
-            (struct.pack("<Q", 3) + b"{x}", "the header is not valid JSON"),
-            (struct.pack("<Q", 2) + b"\xff\xfe", "the header is not valid JSON"),
+            (struct.pack("<Q", 3) + b"{x}", "the header cannot be read as JSON"),
+            (struct.pack("<Q", 2) + b"\xff\xfe", "the header cannot be read as JSON"),
             (struct.pack("<Q", 2) + b"[]", "the header is not a JSON object"),
         ],
         ids=[
@@ -201,8 +201,6 @@ class TestDamagedFiles:
 
 
 class TestLimits:
-    # A deep header raised RecursionError, and a long number Python's ValueError.
-    @pytest.mark.xfail(strict=True, raises=(RecursionError, ValueError))
     @pytest.mark.parametrize(
         ("header", "message"),
         [
@@ -229,7 +227,6 @@ class TestLimits:
 
         assert str(caught.value) == message
 
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
         # Written by hand: a JSON object with the same name twice, which json.dumps avoids.
         header = (
@@ -244,7 +241,6 @@ class TestLimits:
 
         assert str(caught.value) == "the header names 'layer' twice"
 
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     @pytest.mark.parametrize(
         "second",
         [
@@ -281,7 +277,6 @@ class TestLimits:
             "empty": Weights(plus=0, zeros=0, minus=0),
         }
 
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     def test_refuses_a_tensor_that_is_not_packed_with_damaged_offsets(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors",
@@ -296,8 +291,6 @@ class TestLimits:
             "tensor 'norm' lies at bytes 0 to 9, outside the 2 bytes of data"
         )
 
-    # The reading loop never ended.
-    @pytest.mark.xfail(strict=True, raises=TimeoutError)
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
