@@ -12,9 +12,6 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
-# Red until a value past the end of the file gets the same message wherever it is.
-_OTHER_MESSAGE_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
-
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
@@ -404,7 +401,6 @@ class TestDamagedFiles:
             "the header claims 2 metadata entries, more than the file can hold"
         )
 
-    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_longer_than_the_rest_of_the_file(self, tmp_path: Path) -> None:
         value = struct.pack("<Q", 2**63) + bytes(16)
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _TEXT, value)
@@ -466,7 +462,6 @@ class TestDamagedFiles:
         ],
         ids=["full", "empty"],
     )
-    @_OTHER_MESSAGE_YET
     def test_refuses_an_array_of_arrays(self, tmp_path: Path, value: bytes) -> None:
         entries = [_entry("a", _ARRAY, value), _entry("b", _UINT8, b"\x01")]
 
@@ -503,7 +498,6 @@ class TestDamagedFiles:
             "metadata 'odd' has a value of unknown type 13"
         )
 
-    @_OTHER_MESSAGE_YET
     @pytest.mark.parametrize(("kind", "size"), [(_UINT8, 1), (_UINT64, 8)])
     def test_refuses_an_array_of_numbers_longer_than_the_rest(
         self, tmp_path: Path, kind: int, size: int
@@ -514,7 +508,6 @@ class TestDamagedFiles:
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
 
-    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_longer_than_the_rest_after_other_values(self, tmp_path: Path) -> None:
         # Room for the 8 bytes of the number, then for a text 1 byte shorter than claimed.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("n", _UINT64, bytes(8))
@@ -535,7 +528,6 @@ class TestDamagedFiles:
             "metadata 'texts' has an array longer than the rest of the file"
         )
 
-    @_OTHER_MESSAGE_YET
     def test_refuses_a_text_in_an_array_longer_than_the_rest(self, tmp_path: Path) -> None:
         value = struct.pack("<IQ", _TEXT, 1) + struct.pack("<Q", 100)
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _ARRAY, value) + bytes(99)

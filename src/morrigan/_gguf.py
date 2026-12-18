@@ -43,8 +43,8 @@ _FIXED_SIZE = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12:
 _UINT32 = 4
 _TEXT = 8
 _ARRAY = 9
-# The fewest bytes an item of an array takes: a text takes at least its length.
-_SMALLEST_ITEM = {**_FIXED_SIZE, _TEXT: 8}
+# A text takes at least the 8 bytes of its length.
+_SMALLEST_TEXT = 8
 # The fewest bytes a metadata entry takes (a key's length, a key of 1 byte, a type and a
 # byte of value), and a tensor's description (a name's length, the number of dimensions,
 # a type and an offset).
@@ -154,14 +154,6 @@ class _Header:
         """Read an unsigned whole number of `size` bytes, little-endian."""
         return int.from_bytes(self.take(size), "little")
 
-    def text_length(self) -> int:
-        """Read the length of a text, which must fit in the rest of the file."""
-        length = self.number(8)
-        if length > self.left:
-            msg = "the header has a text longer than the rest of the file"
-            raise InvalidFileError(msg)
-        return length
-
     def name(self, longest: int, what: str) -> str:
         """Read a key or a tensor's name: UTF-8, as GGUF requires, of at most `longest` bytes.
 
@@ -244,22 +236,25 @@ def _skip_value(header: _Header, key: str, kind: int) -> None:
     """Pass over one metadata value, checking only its form.
 
     An array holds numbers or texts. GGUF's description allows arrays of arrays, but
-    llama.cpp refuses them, so no working file has one, and Morrigan refuses them too.
-    Texts are passed over without being decoded: no count depends on them.
+    llama.cpp refuses them, so no file it loads has one, and Morrigan refuses them too.
+    Texts are passed over without being decoded: no count depends on them. A value that
+    runs past the end of the file is refused where its bytes are counted, as every part
+    of the header is; only the number of texts in an array is checked before, so that a
+    damaged number cannot run a long loop.
     """
     count = 1
     if kind == _ARRAY:
         kind = header.number(4)
         count = header.number(8)
         if kind == _ARRAY:
-            msg = f"metadata {shown(key)} is an array of arrays, which GGUF files do not hold"
+            msg = f"metadata {shown(key)} is an array of arrays, which llama.cpp does not load"
             raise InvalidFileError(msg)
-        if kind in _SMALLEST_ITEM and count * _SMALLEST_ITEM[kind] > header.left:
+        if kind == _TEXT and count * _SMALLEST_TEXT > header.left:
             msg = f"metadata {shown(key)} has an array longer than the rest of the file"
             raise InvalidFileError(msg)
     if kind == _TEXT:
         for _ in range(count):
-            header.skip(header.text_length())
+            header.skip(header.number(8))
     elif kind in _FIXED_SIZE:
         header.skip(count * _FIXED_SIZE[kind])
     else:
