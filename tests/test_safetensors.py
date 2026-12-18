@@ -125,7 +125,17 @@ class TestDamagedFiles:
                 "the header claims 10 bytes, but the file ends after 2",
             ),
             (struct.pack("<Q", 3) + b"{x}", "the header cannot be read as JSON"),
-            (struct.pack("<Q", 2) + b"\xff\xfe", "the header cannot be read as JSON"),
+            pytest.param(
+                struct.pack("<Q", 2) + b"\x80\x81",
+                "the header is not UTF-8 text",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
+            pytest.param(
+                # A byte-order mark and "{}", two bytes each.
+                struct.pack("<Q", 6) + "{}".encode("utf-16"),
+                "the header is not UTF-8 text",
+                marks=pytest.mark.xfail(strict=True, raises=pytest.fail.Exception),
+            ),
             (struct.pack("<Q", 2) + b"[]", "the header is not a JSON object"),
         ],
         ids=[
@@ -136,6 +146,7 @@ class TestDamagedFiles:
             "cut header",
             "not JSON",
             "not text",
+            "UTF-16",
             "not an object",
         ],
     )
@@ -173,9 +184,10 @@ class TestDamagedFiles:
                 {"dtype": "U8", "shape": [1], "data_offsets": "0-1"},
                 "tensor 'layer' has no valid data_offsets",
             ),
-            (
+            pytest.param(
                 _packed([1], 1, 0),
-                "tensor 'layer' lies at bytes 1 to 0, outside the 2 bytes of data",
+                "tensor 'layer' ends at byte 0, before it begins at byte 1",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             (
                 _packed([2], 1, 3),
@@ -311,3 +323,34 @@ class TestLimits:
             read_safetensors(path)
 
         assert str(caught.value) == "the file ended before tensor 'layer' did"
+
+
+@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+@pytest.mark.parametrize(
+    ("header", "data", "message"),
+    [
+        ({"a": _packed([1], 1, 2)}, b"\x55\x55", "bytes 0 to 1 of the data belong to no tensor"),
+        (
+            {"a": _packed([1], 0, 1), "b": _packed([1], 3, 4)},
+            b"\x55\x55\x55\x55",
+            "bytes 1 to 3 of the data belong to no tensor",
+        ),
+        (
+            {"a": _packed([1], 0, 1)},
+            b"\x55" + b"\xff" * 10,
+            "bytes 1 to 11 of the data belong to no tensor",
+        ),
+        ({}, b"\x55\x55", "bytes 0 to 2 of the data belong to no tensor"),
+    ],
+    ids=["before the first", "between two", "after the last", "no tensors"],
+)
+def test_refuses_data_that_belongs_to_no_tensor(
+    tmp_path: Path, header: dict[str, Any], data: bytes, message: str
+) -> None:
+    # safetensors requires the tensors to cover the data exactly, with no gap.
+    path = _write(tmp_path / "model.safetensors", header, data)
+
+    with pytest.raises(InvalidFileError) as caught:
+        read_safetensors(path)
+
+    assert str(caught.value) == message
