@@ -162,6 +162,10 @@ class Weights:
             raise TypeError(msg)
         return packing.bits_for(self.count)
 
+    def read_energy(self, packing: Packing, *, bit: Number) -> Fraction:
+        """Return the energy of reading these weights once, stored as `packing`."""
+        raise NotImplementedError
+
     @property
     def operations(self) -> Operations:
         """What one input costs to pass through these weights.
