@@ -816,7 +816,7 @@ class TestDamagedFiles:
             (_PQ2_0, 64, 128),
         ],
     )
-    def test_refuses_trit_rows_that_are_not_whole_blocks(
+    def test_refuses_rows_that_are_not_whole_blocks(
         self, tmp_path: Path, kind: int, row: int, block: int
     ) -> None:
         content = _gguf([_tensor("w", [row, 2], kind, 0)], bytes(54 * 4))
