@@ -20,3 +20,18 @@ def strict_decimals() -> Iterator[decimal.Context]:
         context.prec = 3
         context.traps[decimal.Inexact] = True
         yield context
+
+
+@pytest.fixture
+def strict_default_decimals() -> Iterator[None]:
+    """Make the default decimal context refuse rounding and round down, then restore it.
+
+    Every new Context takes the fields it is not given from this one.
+    """
+    default = decimal.DefaultContext
+    traps, rounding = dict(default.traps), default.rounding
+    default.traps[decimal.Inexact] = True
+    default.rounding = decimal.ROUND_FLOOR
+    yield
+    default.traps.update(traps)
+    default.rounding = rounding

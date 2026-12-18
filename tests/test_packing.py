@@ -1,3 +1,4 @@
+import decimal
 import sys
 from fractions import Fraction
 
@@ -52,6 +53,11 @@ class TestLeastBits:
     @pytest.mark.usefixtures("strict_decimals")
     def test_ignores_the_callers_decimal_context(self) -> None:
         assert least_bits(10**12) == 1_584_962_500_722
+
+    @pytest.mark.xfail(strict=True, raises=decimal.Inexact)
+    @pytest.mark.usefixtures("strict_default_decimals")
+    def test_ignores_the_default_decimal_context(self) -> None:
+        assert least_bits(41) == 65
 
     def test_asks_for_more_digits_until_the_bounds_agree(
         self, monkeypatch: pytest.MonkeyPatch
