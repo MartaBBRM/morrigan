@@ -53,6 +53,7 @@ def exact(value: Number, name: str) -> Fraction:
     ``as_integer_ratio()``, which is how NumPy numbers are taken without depending on
     NumPy. NaN and infinity have no exact value and are refused.
     """
+    # isinstance is enough for bools: something that only says it is one is refused too.
     if isinstance(value, bool):
         msg = f"{name} must be a number, not a bool"
         raise TypeError(msg)
