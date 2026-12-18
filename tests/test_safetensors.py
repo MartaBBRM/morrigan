@@ -75,8 +75,10 @@ class TestCounting:
 
         assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=16, minus=0)}
 
-    def test_counts_an_empty_tensor_as_no_weights(self, tmp_path: Path) -> None:
-        path = _write(tmp_path / "model.safetensors", {"empty": _packed([0, 8], 0, 0)})
+    # A zero after a larger size still makes the tensor empty.
+    @pytest.mark.parametrize("shape", [[0, 8], [8, 0]])
+    def test_counts_an_empty_tensor_as_no_weights(self, tmp_path: Path, shape: list[int]) -> None:
+        path = _write(tmp_path / "model.safetensors", {"empty": _packed(shape, 0, 0)})
 
         assert read_safetensors(path) == {"empty": Weights(plus=0, zeros=0, minus=0)}
 
@@ -173,9 +175,17 @@ class TestDamagedFiles:
     @pytest.mark.parametrize(
         ("entry", "message"),
         [
-            ("U8", "tensor 'layer' has no dtype"),
+            pytest.param(
+                "U8",
+                "tensor 'layer' is not described by a JSON object",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
             ({"shape": [1], "data_offsets": [0, 1]}, "tensor 'layer' has no dtype"),
-            ({"dtype": 8, "shape": [1], "data_offsets": [0, 1]}, "tensor 'layer' has no dtype"),
+            pytest.param(
+                {"dtype": 8, "shape": [1], "data_offsets": [0, 1]},
+                "tensor 'layer' has a dtype that is not text",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
             ({"dtype": "U8", "data_offsets": [0, 1]}, "tensor 'layer' has no valid shape"),
             (_packed([-1], 0, 1), "tensor 'layer' has no valid shape"),
             (
@@ -216,6 +226,33 @@ class TestDamagedFiles:
             read_safetensors(path)
 
         assert str(caught.value) == message
+
+    # A name of any length went into the message whole.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_shortens_a_long_name_in_a_message(self, tmp_path: Path) -> None:
+        name = "x" * 1000
+        header = {name: {"dtype": "U8", "shape": "none", "data_offsets": [0, 0]}}
+        path = _write(tmp_path / "model.safetensors", header)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == f"tensor {'x' * 80 + '…'!r} has no valid shape"
+
+    # A pipe cannot be read from a given place, so seeking in it raised OSError.
+    @pytest.mark.xfail(strict=True, raises=OSError)
+    def test_refuses_something_that_is_not_a_regular_file(self) -> None:
+        reading, writing = os.pipe()
+        text = json.dumps({"layer": _packed([1], 0, 1)}).encode()
+        os.write(writing, struct.pack("<Q", len(text)) + text + b"\x55")
+        os.close(writing)
+        try:
+            with pytest.raises(InvalidFileError) as caught:
+                read_safetensors(f"/dev/fd/{reading}")
+        finally:
+            os.close(reading)
+
+        assert str(caught.value) == "the path does not lead to a regular file"
 
     def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
