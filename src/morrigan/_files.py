@@ -67,6 +67,16 @@ def shown(name: str) -> str:
     return repr(name)
 
 
+def pieces(file: BinaryIO, begin: int, length: int, name: str, step: int) -> Iterator[bytes]:
+    """Read `length` bytes of `file` from `begin`, a piece at a time.
+
+    Each piece but the last is a whole number of `step` bytes, so a block never straddles
+    two pieces; `name` is the tensor the bytes belong to, for the message if the file
+    ends too soon.
+    """
+    raise NotImplementedError
+
+
 def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:
     """Count how often each byte value comes in `length` bytes of `file` from `begin`.
 

@@ -7,6 +7,7 @@ one input costs, next to those of as many ordinary weights.
 """
 
 from morrigan._errors import InvalidFileError, InvalidNumberError, MorriganError, NotTernaryError
+from morrigan._gguf import read_gguf
 from morrigan._packing import (
     FIVE_PER_BYTE,
     FLOAT16,
@@ -40,6 +41,7 @@ __all__ = [
     "Weights",
     "__version__",
     "least_bits",
+    "read_gguf",
     "read_safetensors",
 ]
 

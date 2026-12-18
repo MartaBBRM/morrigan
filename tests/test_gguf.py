@@ -1,0 +1,659 @@
+import os
+import struct
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+import morrigan._files
+from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
+
+pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
+
+_POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
+
+_TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
+_UINT8, _UINT32, _FLOAT32, _BOOL, _TEXT, _ARRAY, _UINT64 = 0, 4, 6, 7, 8, 9, 10
+
+# Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
+_ONE_ZERO_MINUS_ZERO = 0b01_00_01_10
+_FOUR_ZEROS = 0b01_01_01_01
+# A byte whose lowest 2 bits are 3, which stands for no weight.
+_NOT_FOUR_WEIGHTS = 0b01_01_01_11
+# Bytes that are no weights at all: a scale, or padding, made of them shows it is skipped.
+_NOT_WEIGHTS = 0xFF
+
+
+def _text(value: str | bytes) -> bytes:
+    raw = value.encode() if isinstance(value, str) else value
+    return struct.pack("<Q", len(raw)) + raw
+
+
+def _entry(key: str | bytes, kind: int, value: bytes) -> bytes:
+    return _text(key) + struct.pack("<I", kind) + value
+
+
+def _tensor(name: str | bytes, shape: Sequence[int], kind: int, offset: int) -> bytes:
+    dimensions = struct.pack("<I", len(shape)) + b"".join(struct.pack("<Q", n) for n in shape)
+    return _text(name) + dimensions + struct.pack("<IQ", kind, offset)
+
+
+def _gguf(
+    tensors: Sequence[bytes],
+    data: bytes = b"",
+    *,
+    entries: Sequence[bytes] = (),
+    alignment: int = 32,
+    version: int = 3,
+) -> bytes:
+    """Build a GGUF file: its start, metadata, tensors, padding up to the data, the data."""
+    header = b"GGUF" + struct.pack("<IQQ", version, len(tensors), len(entries))
+    header += b"".join(entries) + b"".join(tensors)
+    return header + bytes(-len(header) % alignment) + data
+
+
+def _write(path: Path, content: bytes) -> Path:
+    path.write_bytes(content)
+    return path
+
+
+def _pack(weights: Sequence[int]) -> bytes:
+    """Pack weights four to a byte, in order, each stored plus one."""
+    codes = [weight + 1 for weight in weights]
+    return bytes(
+        sum(code << (2 * place) for place, code in enumerate(codes[at : at + 4]))
+        for at in range(0, len(codes), 4)
+    )
+
+
+def _i2_s(packed: bytes) -> bytes:
+    """Follow weights packed for I2_S with the 32 bytes of its scale and padding."""
+    return packed + bytes([_NOT_WEIGHTS]) * 32
+
+
+def _tq2_0(packed: bytes) -> bytes:
+    """Put weights packed for TQ2_0 in blocks of 64 bytes, each followed by its scale."""
+    return b"".join(
+        packed[at : at + 64] + bytes([_NOT_WEIGHTS]) * 2 for at in range(0, len(packed), 64)
+    )
+
+
+class TestCounting:
+    def test_counts_an_i2_s_tensor(self, tmp_path: Path) -> None:
+        data = _i2_s(bytes([_ONE_ZERO_MINUS_ZERO, _FOUR_ZEROS]))
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [8], _I2_S, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=1, zeros=6, minus=1)}
+
+    def test_counts_a_tq2_0_tensor(self, tmp_path: Path) -> None:
+        packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ2_0, 0)], _tq2_0(packed)))
+
+        assert read_gguf(path) == {"w": Weights(plus=64, zeros=128, minus=64)}
+
+    def test_counts_a_tq2_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
+        packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64 + bytes([_FOUR_ZEROS]) * 128
+        data = _tq2_0(packed)
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256, 3], _TQ2_0, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
+
+    def test_counts_each_tensor_and_leaves_out_the_rest(self, tmp_path: Path) -> None:
+        first = _i2_s(bytes([_FOUR_ZEROS]))
+        second = _tq2_0(bytes([_ONE_ZERO_MINUS_ZERO]) * 64)
+        tensors = [
+            _tensor("norm", [3], _F32, 0),
+            _tensor("first", [4], _I2_S, 32),
+            _tensor("unknown", [5], 99, 96),
+            _tensor("second", [256], _TQ2_0, 128),
+        ]
+        data = bytes(32) + first + bytes(31) + bytes(32) + second
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
+
+        assert read_gguf(path) == {
+            "first": Weights(plus=0, zeros=4, minus=0),
+            "second": Weights(plus=64, zeros=128, minus=64),
+        }
+
+    def test_gives_the_tensors_in_the_order_of_the_file(self, tmp_path: Path) -> None:
+        tensors = [_tensor("b", [4], _I2_S, 0), _tensor("a", [4], _I2_S, 64)]
+        data = _i2_s(bytes([_FOUR_ZEROS])) + bytes(31) + _i2_s(bytes([_FOUR_ZEROS]))
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
+
+        assert list(read_gguf(path)) == ["b", "a"]
+
+    def test_counts_nothing_in_a_file_without_tensors(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([]))
+
+        assert read_gguf(path) == {}
+
+    def test_counts_an_empty_i2_s_tensor_which_takes_no_bytes(self, tmp_path: Path) -> None:
+        tensors = [_tensor("empty", [0, 8], _I2_S, 0), _tensor("w", [4], _I2_S, 0)]
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, _i2_s(bytes([_FOUR_ZEROS]))))
+
+        assert read_gguf(path) == {
+            "empty": Weights(plus=0, zeros=0, minus=0),
+            "w": Weights(plus=0, zeros=4, minus=0),
+        }
+
+    def test_reads_a_tensor_of_four_dimensions(self, tmp_path: Path) -> None:
+        content = _gguf([_tensor("w", [1, 2, 1, 2], _I2_S, 0)], _i2_s(bytes([_FOUR_ZEROS])))
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {
+            "w": Weights(plus=0, zeros=4, minus=0)
+        }
+
+    def test_uses_the_alignment_the_metadata_sets(self, tmp_path: Path) -> None:
+        alignment = _entry("general.alignment", _UINT32, struct.pack("<I", 64))
+        tensors = [_tensor("a", [4], _I2_S, 0), _tensor("b", [4], _I2_S, 64)]
+        data = _i2_s(bytes([_FOUR_ZEROS])) + bytes(31) + _i2_s(bytes([_ONE_ZERO_MINUS_ZERO]))
+        content = _gguf(tensors, data, entries=[alignment], alignment=64)
+        path = _write(tmp_path / "m.gguf", content)
+
+        assert read_gguf(path) == {
+            "a": Weights(plus=0, zeros=4, minus=0),
+            "b": Weights(plus=1, zeros=2, minus=1),
+        }
+
+    def test_passes_over_metadata_of_every_type(self, tmp_path: Path) -> None:
+        entries = [
+            _entry("u8", _UINT8, b"\x07"),
+            _entry("i8", 1, b"\xff"),
+            _entry("u16", 2, bytes(2)),
+            _entry("i16", 3, bytes(2)),
+            _entry("u32", _UINT32, bytes(4)),
+            _entry("i32", 5, bytes(4)),
+            _entry("f32", _FLOAT32, struct.pack("<f", 1.5)),
+            _entry("bool", _BOOL, b"\x01"),
+            _entry("name", _TEXT, _text("bitnet")),
+            _entry("u64", _UINT64, bytes(8)),
+            _entry("i64", 11, bytes(8)),
+            _entry("f64", 12, bytes(8)),
+            _entry("texts", _ARRAY, struct.pack("<IQ", _TEXT, 2) + _text("a") + _text("bc")),
+            _entry("numbers", _ARRAY, struct.pack("<IQ", _FLOAT32, 3) + bytes(12)),
+            _entry(
+                "arrays",
+                _ARRAY,
+                struct.pack("<IQ", _ARRAY, 3)
+                + struct.pack("<IQ", _UINT8, 1)
+                + b"\x01"
+                + struct.pack("<IQ", _TEXT, 1)
+                + _text("x")
+                + struct.pack("<IQ", _UINT64, 2)
+                + bytes(16),
+            ),
+            _entry("empty", _ARRAY, struct.pack("<IQ", _UINT8, 0)),
+            # Not UTF-8: texts among the values are not decoded, as no count needs them.
+            _entry("raw", _TEXT, _text(b"\xff")),
+        ]
+        content = _gguf([_tensor("w", [4], _I2_S, 0)], _i2_s(bytes([_FOUR_ZEROS])), entries=entries)
+        path = _write(tmp_path / "m.gguf", content)
+
+        assert read_gguf(path) == {"w": Weights(plus=0, zeros=4, minus=0)}
+
+    @pytest.mark.parametrize(
+        "last",
+        [
+            _entry("u8", _UINT8, b"\x01"),
+            _entry("name", _TEXT, _text("bitnet")),
+            _entry("bytes", _ARRAY, struct.pack("<IQ", _UINT8, 3) + bytes(3)),
+        ],
+        ids=["number", "text", "array"],
+    )
+    def test_reads_a_value_that_ends_the_file(self, tmp_path: Path, last: bytes) -> None:
+        # No padding and no data: the file ends with the last byte of its last value.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + last
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+
+    def test_reads_a_tensor_description_that_ends_the_file(self, tmp_path: Path) -> None:
+        # 24 bytes, the fewest a description takes, of a tensor that is not counted.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + _tensor("", [], _F32, 0)
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+
+    def test_accepts_an_alignment_of_1(self, tmp_path: Path) -> None:
+        alignment = _entry("general.alignment", _UINT32, struct.pack("<I", 1))
+        tensors = [_tensor("a", [4], _I2_S, 0), _tensor("b", [4], _I2_S, 33)]
+        data = _i2_s(bytes([_FOUR_ZEROS])) * 2
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, data, entries=[alignment], alignment=1))
+
+        assert read_gguf(path) == {
+            "a": Weights(plus=0, zeros=4, minus=0),
+            "b": Weights(plus=0, zeros=4, minus=0),
+        }
+
+    def test_reads_arrays_nested_deeper_than_any_recursion_goes(self, tmp_path: Path) -> None:
+        depth = 100_000
+        value = struct.pack("<IQ", _ARRAY, 1) * depth + struct.pack("<IQ", _UINT8, 1) + b"\x01"
+        content = _gguf([], entries=[_entry("deep", _ARRAY, value)])
+        path = _write(tmp_path / "m.gguf", content)
+
+        assert read_gguf(path) == {}
+
+    def test_reads_a_large_tensor_a_piece_at_a_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Pieces of two blocks, then one: a block never straddles two pieces.
+        monkeypatch.setattr(morrigan._files, "CHUNK", 140)  # noqa: SLF001
+        packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64 + bytes([_FOUR_ZEROS]) * 128
+        data = _tq2_0(packed)
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [768], _TQ2_0, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
+
+    def test_reads_a_whole_block_even_when_pieces_are_smaller(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(morrigan._files, "CHUNK", 2)  # noqa: SLF001
+        packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64 + bytes([_FOUR_ZEROS]) * 64
+        data = _tq2_0(packed)
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [512], _TQ2_0, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=64, zeros=384, minus=64)}
+
+    def test_accepts_a_path_given_as_text(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([]))
+
+        assert read_gguf(str(path)) == {}
+
+
+_WEIGHTS = st.sampled_from([-1, 0, 1])
+
+
+@given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
+def test_counts_every_tq2_0_weight_once(weights: list[int]) -> None:
+    data = _tq2_0(_pack(weights))
+    with tempfile.TemporaryDirectory() as folder:
+        path = _write(
+            Path(folder) / "m.gguf", _gguf([_tensor("w", [len(weights)], _TQ2_0, 0)], data)
+        )
+
+        assert read_gguf(path) == {"w": Weights.of(weights)}
+
+
+@given(st.lists(_WEIGHTS, min_size=4, max_size=400).map(lambda w: w[: len(w) // 4 * 4]))
+def test_counts_every_i2_s_weight_once(weights: list[int]) -> None:
+    data = _i2_s(_pack(weights))
+    with tempfile.TemporaryDirectory() as folder:
+        path = _write(
+            Path(folder) / "m.gguf", _gguf([_tensor("w", [len(weights)], _I2_S, 0)], data)
+        )
+
+        assert read_gguf(path) == {"w": Weights.of(weights)}
+
+
+class TestWeights:
+    @pytest.mark.parametrize("kind", [_I2_S, _TQ2_0])
+    def test_refuses_a_byte_that_does_not_hold_four_weights(
+        self, tmp_path: Path, kind: int
+    ) -> None:
+        packed = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
+        data, shape = (_i2_s(packed), [256]) if kind == _I2_S else (_tq2_0(packed), [256])
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)], data))
+
+        with pytest.raises(NotTernaryError) as caught:
+            read_gguf(path)
+
+        assert (
+            str(caught.value) == "tensor 'w' has a byte 0b01010111 that does not hold four weights"
+        )
+
+    # The message tells the two apart: for now, every GGUF file raises NotImplementedError.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_does_not_count_tq1_0_yet(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], bytes(54)))
+
+        with pytest.raises(NotImplementedError) as caught:
+            read_gguf(path)
+
+        assert str(caught.value) == "Morrigan cannot count TQ1_0 tensors yet"
+
+
+def _refused(path: Path) -> str:
+    with pytest.raises(InvalidFileError) as caught:
+        read_gguf(path)
+    return str(caught.value)
+
+
+_ONE = [_tensor("w", [4], _I2_S, 0)]
+_ONE_DATA = _i2_s(bytes([_FOUR_ZEROS]))
+
+
+class TestDamagedFiles:
+    @pytest.mark.parametrize(
+        "content",
+        [b"", b"GGU", b"GGML" + bytes(20), b"gguf" + bytes(20)],
+        ids=["empty", "short", "other", "lower"],
+    )
+    def test_refuses_a_file_that_does_not_begin_with_gguf(
+        self, tmp_path: Path, content: bytes
+    ) -> None:
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file does not begin with GGUF"
+
+    def test_refuses_a_big_endian_file(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack(">IQQ", 3, 0, 0)
+
+        assert (
+            _refused(_write(tmp_path / "m.gguf", content))
+            == "the file is a big-endian GGUF, which Morrigan does not read"
+        )
+
+    @pytest.mark.parametrize("version", [1, 2, 4])
+    def test_refuses_another_version(self, tmp_path: Path, version: int) -> None:
+        content = _gguf([], version=version)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"the file is GGUF version {version}, and Morrigan reads version 3"
+        )
+
+    @pytest.mark.parametrize("cut", [5, 8, 16, 46, 52, 90])
+    def test_refuses_a_header_cut_short(self, tmp_path: Path, cut: int) -> None:
+        entries = [_entry("general.name", _TEXT, _text("bitnet"))]
+        content = _gguf(_ONE, _ONE_DATA, entries=entries)[:cut]
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
+
+    def test_refuses_a_value_cut_short(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("n", _UINT64, bytes(4))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == "the file ended inside its header"
+
+    def test_refuses_more_tensors_than_the_file_can_hold(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 2**64 - 1, 0) + bytes(64)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header claims 18446744073709551615 tensors, more than the file can hold"
+        )
+
+    def test_refuses_more_tensors_by_one_than_the_file_can_hold(self, tmp_path: Path) -> None:
+        # One tensor described in 24 bytes, the fewest a description takes, claimed twice.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 2, 0) + _tensor("", [], _F32, 0) + bytes(23)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header claims 2 tensors, more than the file can hold"
+        )
+
+    def test_refuses_more_metadata_entries_than_the_file_can_hold(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("", _UINT8, b"\x00") + bytes(12)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header claims 2 metadata entries, more than the file can hold"
+        )
+
+    def test_refuses_a_text_longer_than_the_rest_of_the_file(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 2**63) + bytes(16)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header has a text longer than the rest of the file"
+        )
+
+    @pytest.mark.parametrize("where", ["key", "tensor"])
+    def test_refuses_a_name_that_is_not_utf8(self, tmp_path: Path, where: str) -> None:
+        if where == "key":
+            content = _gguf([], entries=[_entry(b"\xff", _UINT8, b"\x00")])
+        else:
+            content = _gguf([_tensor(b"\xff", [1], _F32, 0)], bytes(4))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header has a name that is not UTF-8 text"
+        )
+
+    def test_refuses_a_metadata_key_given_twice(self, tmp_path: Path) -> None:
+        entries = [_entry("a", _UINT8, b"\x00"), _entry("a", _UINT8, b"\x01")]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf([], entries=entries))) == (
+            "the header has the metadata key 'a' twice"
+        )
+
+    def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
+        tensors = [_tensor("w", [1], _F32, 0), _tensor("w", [1], _F32, 32)]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(36)))) == (
+            "the header names tensor 'w' twice"
+        )
+
+    @pytest.mark.parametrize("kind", [13, 2**32 - 1])
+    def test_refuses_a_value_of_unknown_type(self, tmp_path: Path, kind: int) -> None:
+        content = _gguf([], entries=[_entry("odd", kind, bytes(8))])
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"metadata 'odd' has a value of unknown type {kind}"
+        )
+
+    def test_refuses_an_array_of_unknown_type(self, tmp_path: Path) -> None:
+        content = _gguf([], entries=[_entry("odd", _ARRAY, struct.pack("<IQ", 13, 0))])
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "metadata 'odd' has a value of unknown type 13"
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "size"), [(_UINT8, 1), (_UINT64, 8), (_TEXT, 8), (_ARRAY, 12)]
+    )
+    def test_refuses_an_array_longer_than_the_rest_of_the_file(
+        self, tmp_path: Path, kind: int, size: int
+    ) -> None:
+        # Room for exactly 4 of the smallest items: an array of 5 cannot fit.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
+        content += _entry("long", _ARRAY, struct.pack("<IQ", kind, 5)) + bytes(4 * size)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "metadata 'long' has an array longer than the rest of the file"
+        )
+
+    def test_refuses_a_text_longer_than_the_rest_after_other_values(self, tmp_path: Path) -> None:
+        # Room for the 8 bytes of the number, then for a text 1 byte shorter than claimed.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("n", _UINT64, bytes(8))
+        content += _entry("t", _TEXT, struct.pack("<Q", 4) + b"abc")
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header has a text longer than the rest of the file"
+        )
+
+    def test_refuses_a_file_of_nothing_but_gguf(self, tmp_path: Path) -> None:
+        assert _refused(_write(tmp_path / "m.gguf", b"GGUF")) == "the file ended inside its header"
+
+    def test_refuses_a_text_in_an_array_longer_than_the_rest(self, tmp_path: Path) -> None:
+        value = struct.pack("<IQ", _TEXT, 1) + struct.pack("<Q", 100)
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _ARRAY, value) + bytes(99)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header has a text longer than the rest of the file"
+        )
+
+    @pytest.mark.parametrize("kind", [_UINT8, _UINT64, 5, _TEXT])
+    def test_refuses_an_alignment_that_is_not_a_32_bit_unsigned_number(
+        self, tmp_path: Path, kind: int
+    ) -> None:
+        content = _gguf([], entries=[_entry("general.alignment", kind, _text("32"))])
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "general.alignment is not a 32-bit unsigned number"
+        )
+
+    @pytest.mark.parametrize("alignment", [0, 3, 48, 2**32 - 1])
+    def test_refuses_an_alignment_that_is_not_a_power_of_2(
+        self, tmp_path: Path, alignment: int
+    ) -> None:
+        entry = _entry("general.alignment", _UINT32, struct.pack("<I", alignment))
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf([], entries=[entry]))) == (
+            f"general.alignment is {alignment}, not a power of 2"
+        )
+
+    def test_refuses_a_tensor_of_more_than_four_dimensions(self, tmp_path: Path) -> None:
+        content = _gguf([_tensor("w", [1, 1, 1, 1, 4], _I2_S, 0)], _ONE_DATA)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "tensor 'w' has 5 dimensions, more than the 4 GGUF allows"
+        )
+
+    @pytest.mark.parametrize("row", [128, 257, 512 + 64])
+    def test_refuses_tq2_0_rows_that_are_not_whole_blocks(self, tmp_path: Path, row: int) -> None:
+        content = _gguf([_tensor("w", [row, 2], _TQ2_0, 0)], bytes(66 * 8))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"tensor 'w' has rows of {row} weights, not whole blocks of 256"
+        )
+
+    def test_refuses_tq2_0_without_dimensions(self, tmp_path: Path) -> None:
+        content = _gguf([_tensor("w", [], _TQ2_0, 0)], bytes(66))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "tensor 'w' has rows of 1 weight, not whole blocks of 256"
+        )
+
+    @pytest.mark.parametrize(
+        ("shape", "weights"), [([1], "1 weight"), ([6], "6 weights"), ([7, 1], "7 weights")]
+    )
+    def test_refuses_i2_s_weights_that_do_not_fill_whole_bytes(
+        self, tmp_path: Path, shape: list[int], weights: str
+    ) -> None:
+        content = _gguf([_tensor("w", shape, _I2_S, 0)], _i2_s(bytes(2)))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"tensor 'w' has {weights}, not a multiple of 4"
+        )
+
+    def test_refuses_i2_s_without_dimensions(self, tmp_path: Path) -> None:
+        # A tensor of no dimensions holds one value, too few for I2_S.
+        content = _gguf([_tensor("w", [], _I2_S, 0)], _i2_s(bytes(1)))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "tensor 'w' has 1 weight, not a multiple of 4"
+        )
+
+    @pytest.mark.parametrize("kind", [_I2_S, _F32])
+    def test_refuses_a_tensor_that_is_not_aligned(self, tmp_path: Path, kind: int) -> None:
+        tensors = [_tensor("a", [4], _I2_S, 0), _tensor("b", [4], kind, 48)]
+        data = _ONE_DATA + bytes(15) + _ONE_DATA
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, data))) == (
+            "tensor 'b' begins at byte 48 of the data, not a multiple of 32"
+        )
+
+    @pytest.mark.parametrize(
+        ("missing", "left"), [(1, "32 bytes"), (32, "1 byte"), (33, "0 bytes")]
+    )
+    def test_refuses_a_tensor_that_reaches_beyond_the_data(
+        self, tmp_path: Path, missing: int, left: str
+    ) -> None:
+        content = _gguf(_ONE, _ONE_DATA[:-missing])
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"tensor 'w' reaches beyond the {left} of data"
+        )
+
+    def test_refuses_a_tensor_past_the_end_of_a_file_without_data(self, tmp_path: Path) -> None:
+        header = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + _tensor("w", [4], _I2_S, 0)
+
+        assert _refused(_write(tmp_path / "m.gguf", header)) == (
+            "tensor 'w' reaches beyond the 0 bytes of data"
+        )
+
+    def test_reads_a_tensor_that_ends_exactly_with_the_data(self, tmp_path: Path) -> None:
+        assert read_gguf(_write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))) == {
+            "w": Weights(plus=0, zeros=4, minus=0)
+        }
+
+    def test_refuses_tensors_out_of_order(self, tmp_path: Path) -> None:
+        tensors = [_tensor("a", [4], _F32, 64), _tensor("b", [4], _F32, 32)]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(80)))) == (
+            "tensor 'b' begins at byte 32, before tensor 'a' at byte 64"
+        )
+
+    @pytest.mark.parametrize("offset", [0, 32])
+    def test_refuses_a_tensor_that_begins_inside_a_counted_one(
+        self, tmp_path: Path, offset: int
+    ) -> None:
+        tensors = [_tensor("a", [256], _I2_S, 0), _tensor("b", [4], _F32, offset)]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, _i2_s(bytes(64))))) == (
+            f"tensor 'b' begins at byte {offset}, inside tensor 'a'"
+        )
+
+    def test_lets_tensors_of_other_types_begin_at_the_same_byte(self, tmp_path: Path) -> None:
+        # Their sizes depend on types Morrigan does not read, so only their order is checked.
+        tensors = [
+            _tensor("a", [0], _F32, 0),
+            _tensor("b", [4], _F32, 0),
+            *[_tensor("w", [4], _I2_S, 32)],
+        ]
+
+        assert read_gguf(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _ONE_DATA))) == {
+            "w": Weights(plus=0, zeros=4, minus=0)
+        }
+
+    def test_checks_the_tensors_that_follow_one_of_another_type(self, tmp_path: Path) -> None:
+        tensors = [
+            _tensor("norm", [4], _F32, 0),
+            _tensor("a", [256], _I2_S, 32),
+            _tensor("b", [4], _F32, 64),
+        ]
+
+        assert _refused(
+            _write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _i2_s(bytes(64))))
+        ) == ("tensor 'b' begins at byte 64, inside tensor 'a'")
+
+    def test_refuses_bytes_after_a_counted_tensor_that_belong_to_no_tensor(
+        self, tmp_path: Path
+    ) -> None:
+        tensors = [_tensor("a", [4], _I2_S, 0), _tensor("b", [4], _F32, 96)]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(112)))) == (
+            "bytes 64 to 96 of the data belong to no tensor"
+        )
+
+    def test_refuses_a_header_cut_inside_a_tensor_description(self, tmp_path: Path) -> None:
+        # Cut inside the tensor's offset, after enough bytes for one description.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + _tensor("w", [4], _I2_S, 0)
+
+        assert _refused(_write(tmp_path / "m.gguf", content[:54])) == (
+            "the file ended inside its header"
+        )
+
+
+class TestFiles:
+    def test_refuses_a_folder(self, tmp_path: Path) -> None:
+        with pytest.raises(OSError):  # noqa: PT011
+            read_gguf(tmp_path)
+
+    @_POSIX_ONLY
+    @pytest.mark.usefixtures("no_hang")
+    def test_refuses_a_named_pipe_without_waiting(self, tmp_path: Path) -> None:
+        path = tmp_path / "pipe"
+        os.mkfifo(path)
+
+        assert _refused(path) == "the path does not lead to a regular file"
+
+    @_POSIX_ONLY
+    @pytest.mark.usefixtures("no_hang")
+    @pytest.mark.parametrize(
+        ("tensor", "data"),
+        [
+            (_tensor("w", [4], _I2_S, 0), _ONE_DATA),
+            (_tensor("w", [256], _TQ2_0, 0), _tq2_0(bytes([_FOUR_ZEROS]) * 64)),
+        ],
+        ids=["I2_S", "TQ2_0"],
+    )
+    def test_refuses_a_file_that_shrank_while_being_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tensor: bytes, data: bytes
+    ) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([tensor], data))
+        real_fstat = os.fstat
+
+        def longer(descriptor: int) -> os.stat_result:
+            # The size measured when the file was opened, before it lost its data.
+            found = real_fstat(descriptor)
+            path.write_bytes(path.read_bytes()[: -len(data)])
+            return found
+
+        monkeypatch.setattr(os, "fstat", longer)
+
+        assert _refused(path) == "the file ended before tensor 'w' did"
