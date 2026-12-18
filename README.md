@@ -64,13 +64,15 @@ spend a little more, to be quick to unpack or to store a shared scale. Morrigan 
 the common ones and gives the exact size, the padding of a last, partial block included:
 
 ```python
->>> from morrigan import FIVE_PER_BYTE, FLOAT16, TQ1_0, TQ2_0, TWO_BITS
+>>> from morrigan import FIVE_PER_BYTE, FLOAT16, PTQ1_0, TQ1_0, TQ2_0, TWO_BITS
 >>> layer.bits(FLOAT16) // 8
 33554432
 >>> layer.bits(TWO_BITS) // 8
 4194304
 >>> layer.bits(TQ2_0) // 8
 4325376
+>>> layer.bits(PTQ1_0) // 8
+3670016
 >>> layer.bits(TQ1_0) // 8
 3538944
 >>> layer.bits(FIVE_PER_BYTE) // 8
@@ -88,7 +90,10 @@ the smallest k with 2**k ≥ 3**count.
 | `TWO_BITS` | 2 | each weight in 2 bits, four to a byte |
 | `FIVE_PER_BYTE` | 1.6 | five weights as one base-3 number: 3**5 = 243 fits in 256 |
 | `TQ1_0` | 1.6875 | GGUF type: 256 weights in 54 bytes, a 16-bit scale included |
+| `PTQ1_0` | 1.75 | GGUF type: 128 weights in 28 bytes, a 16-bit scale included |
 | `TQ2_0` | 2.0625 | GGUF type: 256 weights at 2 bits and a 16-bit scale, 66 bytes |
+| `PQ2_0` | 2.125 | GGUF type: a 16-bit scale and 128 weights at 2 bits, 34 bytes |
+| `Q2_0` | 2.25 | GGUF type: a 16-bit scale and 64 weights at 2 bits, 18 bytes |
 | `INT8`, `FLOAT16`, `FLOAT32` | 8, 16, 32 | one ordinary number a weight |
 
 Describe any other way with `Packing(name, weights=..., bits=...)`: a block of
@@ -131,8 +136,40 @@ That is 8.4 microjoules, some 120 times the ternary layer, but most of that gap 
 from the number format, 16-bit floats against 8-bit integers, not from the weights being
 ternary. Compare in the same format to see what ternary weights alone save.
 
-These are estimates of the arithmetic alone: moving weights from memory often costs more
-than computing with them, and Morrigan does not count that.
+These are estimates of the arithmetic alone. Moving the weights from memory often costs
+more than computing with them: that is the next section.
+
+## Memory
+
+When a model answers one input at a time and its weights do not fit in a cache, every
+weight comes from memory once for each input. `read_energy` gives what that costs, from
+the bits the weights take in a packing and what reading one bit costs, a number you give,
+as for arithmetic. Horowitz (ISSCC 2014) puts moving data to and from DRAM at over 20
+picojoules a bit, at 45 nm:
+
+```python
+>>> dram = 20
+>>> layer.read_energy(TWO_BITS, bit=dram)
+Fraction(671088640, 1)
+>>> layer.read_energy(TQ1_0, bit=dram)
+Fraction(566231040, 1)
+>>> layer.least_bits * dram
+531825180
+
+```
+
+About 671 microjoules for one input, at 2 bits a weight: thousands of times the
+arithmetic above. That comes from another source and another generation of chips, so only
+the order of magnitude means anything, but it is why the bits a weight takes matter.
+
+Comparing packings needs no cost at all: at any cost a bit, storing these weights in the
+fewest bits possible would read this much less than storing them at 2 bits a weight:
+
+```python
+>>> f"{1 - layer.least_bits / layer.bits(TWO_BITS):.1%}"
+'20.8%'
+
+```
 
 ## A real model
 
@@ -182,9 +219,14 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 ## GGUF files
 
 `read_gguf` does the same for a GGUF file, the format llama.cpp and bitnet.cpp run models
-from. It counts the tensors of four ternary types:
+from. It counts the tensors of six types that hold ternary weights:
 
 - TQ2_0, llama.cpp's, and I2_S, bitnet.cpp's, keep each weight in 2 bits.
+- Q2_0, llama.cpp's, and PQ2_0, PrismML's, keep each weight in 2 bits too, in blocks of
+  64 and 128 weights. Their fourth code stands for 2: a tensor that uses it is not
+  ternary, and raises `NotTernaryError`. The quantizers of llama.cpp and PrismML never
+  write that code, as they scale each block by its largest weight, so any model they
+  store in these types is counted as ternary, whether or not it was trained to be.
 - TQ1_0 and PTQ1_0, llama.cpp's, pack most weights five to a byte, as a number in base
   3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. A byte of five
   weights reads as five digits whatever its value, so none is refused, though llama.cpp
@@ -203,16 +245,46 @@ Microsoft also publishes BitNet b1.58 2B4T as a
 I2_S. `read_gguf` finds the same 210 tensors there, under other names, and the same counts
 as in the safetensors file, tensor by tensor.
 
+PrismML publishes [Ternary Bonsai 2 2B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf)
+with the same weights in three files: PTQ1_0, PQ2_0 and Q2_0. `read_gguf` finds the same
+1,880,096,768 ternary weights in all three, in 151 tensors, the embeddings among them,
+with the same counts tensor by tensor, and a model unlike BitNet b1.58 2B4T:
+
+```python
+>>> bonsai = Weights(plus=632_755_984, zeros=613_637_416, minus=633_703_368)
+>>> bonsai.count
+1880096768
+>>> [f"{part / bonsai.count:.1%}" for part in (bonsai.zeros, bonsai.plus, bonsai.minus)]
+['32.6%', '33.7%', '33.7%']
+>>> from morrigan import PQ2_0, Q2_0
+>>> [bonsai.bits(packing) // 8 for packing in (PTQ1_0, PQ2_0, Q2_0)]
+[411271168, 499400704, 528777216]
+
+```
+
+The PTQ1_0 file holds these weights in 411,271,168 bytes. The whole file is 429,183,456
+bytes, the 0.43 GB the whitepaper gives for the language model: the rest is 6,913,280
+bytes of tensors that are not ternary, such as norms, a header of 10,998,978 bytes that
+holds the vocabulary among other things, and 30 bytes of padding that start the data at a
+multiple of 32.
+
+About a third of the weights are zeros, and every tensor is close to that, from 32.3% to
+32.8%, where BitNet b1.58 2B4T has 42.2% overall and 36% to 60% by tensor. PrismML's
+[whitepaper](https://github.com/PrismML-Eng/Bonsai-demo/blob/main/bonsai-2-small-whitepaper.pdf)
+describes the format and a Hadamard rotation of the weights, but not how each weight
+becomes -1, 0 or 1: Morrigan shows what came out, not why.
+
 GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
 llama.cpp itself over time, give some of the numbers above 35 to different types.
-bitnet.cpp's TL1 and TL2, also ternary, are among them, so they are left out. I2_S is 36
-in bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
-gave 36 to a type it has since taken out of files. PTQ1_0 is 143 in llama.cpp, in
-[PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy, where the type comes from, and in
-ik_llama.cpp today. In the autumn of 2024, though, ik_llama.cpp gave 143 to IQ1_TN, a
-ternary type it has since dropped. Morrigan reads such a tensor as PTQ1_0: a large one is
-refused, as it takes fewer bytes than PTQ1_0 needs, but a small one can fit in the padding
-before the next tensor and is then counted in the wrong layout.
+bitnet.cpp's TL1, also ternary, is among them, so it is left out. I2_S is 36 in
+bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
+gave 36 to a type it has since taken out of files. Q2_0 is 42 and PTQ1_0 is 143 in
+llama.cpp, in [PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy and in
+ik_llama.cpp, and PQ2_0 is 142 in the last two. But bitnet.cpp gives 42 to TL2, and
+in 2024 ik_llama.cpp gave 42 and then 142 to IQ2_TN, and 143 to IQ1_TN, ternary types it
+has since dropped. Morrigan reads such a tensor as the type its number has here: a large
+one is refused, as it takes a different number of bytes, but a small one can fit in the
+padding before the next tensor and is then counted in the wrong layout.
 
 ## What Morrigan promises, and what it does not
 
@@ -221,10 +293,12 @@ before the next tensor and is then counted in the wrong layout.
 - A weight that is not exactly -1, 0 or 1 is refused with `NotTernaryError`, never
   rounded to the nearest one.
 - A damaged or malformed model file is refused with `InvalidFileError`, and a packed
-  byte that does not hold four weights with `NotTernaryError`; nothing is counted from
-  a file that is not read whole, as it was when it was opened.
+  weight of 2 with `NotTernaryError`; nothing is counted from a file that is not read
+  whole, as it was when it was opened.
 - It counts; it does not measure. Speed and energy on a real machine depend on the
-  hardware, the kernels and the memory, which Morrigan does not model.
+  hardware, the kernels, the caches and how inputs are batched, which Morrigan does not
+  model. Reading weights from memory is counted as one read of every weight, at a cost a
+  bit that you give.
 - Operations are counted the simple way: every output starts from zero and each weight
   adds its share. Scaling the outputs afterwards, and kernels that reuse partial sums
   through lookup tables, are not counted.
