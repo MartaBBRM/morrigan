@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-import math
 import os
+import re
 from collections import Counter
+from itertools import accumulate
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
@@ -16,6 +17,15 @@ if TYPE_CHECKING:
 
 # The safetensors format caps its header at 100 MB, so a larger size means a damaged file.
 _HEADER_LIMIT = 100_000_000
+
+# A safetensors header is an object of tensors, each an object whose shape and offsets
+# are lists: three levels. Anything deeper is refused before it is parsed, since Python's
+# parser can crash on deep nesting in a thread with a small stack.
+_DEEPEST = 3
+# Either a whole JSON string or a single character that is not a bracket: removing every
+# match leaves only the brackets outside strings.
+_NOT_A_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[^\[\]{}]')
+_STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
 
 # Weights are read this many bytes at a time, so a large tensor never fills the memory.
 _CHUNK = 1 << 24
@@ -62,11 +72,7 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         header = _header(file)
         start = file.tell()
         size = os.fstat(file.fileno()).st_size - start
-        tensors = {
-            name: _tensor(name, entry, size)
-            for name, entry in header.items()
-            if name != "__metadata__"
-        }
+        tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
             name: _count(file, start, tensor.place, name)
@@ -98,23 +104,42 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
         raise InvalidFileError(msg)
     try:
         # UTF-8, as safetensors requires, is what decode() reads by default.
-        header = json.loads(text.decode(), object_pairs_hook=_names_once)
-    except InvalidFileError:
-        raise
+        decoded = text.decode()
     except UnicodeDecodeError:
         msg = "the header is not UTF-8 text"
         raise InvalidFileError(msg) from None
-    except RecursionError:
+    if _depth(decoded) > _DEEPEST:
         msg = "the header is nested too deeply to read"
-        raise InvalidFileError(msg) from None
+        raise InvalidFileError(msg)
+    try:
+        header = json.loads(decoded, object_pairs_hook=_names_once)
+    except InvalidFileError:
+        raise
     except ValueError:
         # Not JSON, or a number with more digits than Python reads.
         msg = "the header cannot be read as JSON"
         raise InvalidFileError(msg) from None
+    # json gives plain dicts, lists, strings and numbers, so isinstance can be trusted.
     if not isinstance(header, dict):
         msg = "the header is not a JSON object"
         raise InvalidFileError(msg)
+    metadata = header.pop("__metadata__", {})
+    if not isinstance(metadata, dict) or not all(
+        isinstance(value, str) for value in metadata.values()
+    ):
+        msg = "the header's __metadata__ is not an object of text"
+        raise InvalidFileError(msg)
     return header
+
+
+def _depth(text: str) -> int:
+    """Return how deeply the brackets of a JSON text nest, leaving out those in strings.
+
+    Every step runs in C: one regular expression removes the strings and everything else
+    that is not a bracket, and the running depth is a sum over the brackets left.
+    """
+    brackets = _NOT_A_BRACKET.sub("", text)
+    return max(accumulate(map(_STEPS.__getitem__, brackets), initial=0))
 
 
 def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -144,22 +169,34 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
     if end > size:
         msg = f"tensor {name!r} lies at bytes {begin} to {end}, outside the {size} bytes of data"
         raise InvalidFileError(msg)
-    packed = entry["dtype"] == _PACKED
-    if packed:
-        _check_shape(name, entry.get("shape"), end - begin)
-    return _Tensor(packed=packed, place=range(begin, end))
-
-
-def _check_shape(name: str, shape: object, taken: int) -> None:
-    """Check that a packed tensor takes one byte for each element of its shape."""
+    shape = entry.get("shape")
     if not _whole_numbers(shape):
         msg = f"tensor {name!r} has no valid shape"
         raise InvalidFileError(msg)
-    if taken != math.prod(shape):
-        # The product itself stays out of the message: small numbers can multiply to more
-        # digits than Python writes out.
-        msg = f"tensor {name!r} takes {taken} bytes, which does not match its shape"
+    # Only packed tensors are checked against their bytes: each other dtype has its own
+    # size per element, and the format keeps adding dtypes.
+    packed = entry["dtype"] == _PACKED
+    if packed and not _takes(shape, end - begin):
+        msg = f"tensor {name!r} takes {end - begin} bytes, which does not match its shape"
         raise InvalidFileError(msg)
+    return _Tensor(packed=packed, place=range(begin, end))
+
+
+def _takes(shape: list[int], taken: int) -> bool:
+    """Tell whether a shape has exactly `taken` elements, one byte each.
+
+    The product is never written out, and multiplying stops as soon as it passes
+    `taken`: a header can list millions of dimensions, whose full product would take
+    longer to work out the more of them there are.
+    """
+    if 0 in shape:
+        return taken == 0
+    elements = 1
+    for size in shape:
+        elements *= size
+        if elements > taken:
+            return False
+    return elements == taken
 
 
 def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:

@@ -2,7 +2,6 @@ import json
 import os
 import struct
 import tempfile
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -66,6 +65,15 @@ class TestCounting:
 
         assert read_safetensors(path) == {"layer.weight": Weights(plus=0, zeros=4, minus=0)}
 
+    def test_counts_a_tensor_of_several_dimensions(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"layer": _packed([2, 2], 0, 4)},
+            bytes([_FOUR_ZEROS] * 4),
+        )
+
+        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=16, minus=0)}
+
     def test_counts_an_empty_tensor_as_no_weights(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"empty": _packed([0, 8], 0, 0)})
 
@@ -113,6 +121,7 @@ class TestDamagedFiles:
         ("content", "message"),
         [
             (b"", "the file is too short to be safetensors: it has no header length"),
+            (struct.pack("<Q", 0), "the header cannot be read as JSON"),
             (b"\x01\x00\x00", "the file is too short to be safetensors: it has no header length"),
             (
                 struct.pack("<Q", 100_000_001),
@@ -140,6 +149,7 @@ class TestDamagedFiles:
         ],
         ids=[
             "empty",
+            "empty header",
             "short",
             "huge header",
             "largest header",
@@ -211,13 +221,7 @@ class TestDamagedFiles:
             read_safetensors(tmp_path / "missing.safetensors")
 
 
-# From Python 3.14, how deep json can parse depends on the stack of the thread it runs
-# in, and with an unlimited stack even ten million levels parse. So the deep headers are
-# read in a thread with a stack of a fixed size: 4 MB, too small for 100,000 levels on
-# 3.14 and later, and large enough for the fixed recursion limit of 3.12 and 3.13, which
-# crash in a 1 MB stack before they reach it.
 _DEEP = 100_000
-_SMALL_STACK = 4 << 20
 
 
 def _deep_list() -> bytes:
@@ -228,26 +232,6 @@ def _deep_object() -> bytes:
     return b'{"a": ' * _DEEP + b"1" + b"}" * _DEEP
 
 
-def _in_small_stack(read: Callable[[], object]) -> BaseException | None:
-    """Run `read` in a thread with a small stack and return what it raised, if anything."""
-    raised: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            read()
-        except BaseException as error:  # noqa: BLE001
-            raised.append(error)
-
-    before = threading.stack_size(_SMALL_STACK)
-    try:
-        thread = threading.Thread(target=run)
-        thread.start()
-        thread.join()
-    finally:
-        threading.stack_size(before)
-    return raised[0] if raised else None
-
-
 def _long_number() -> bytes:
     return b'{"layer": {"dtype": "U8", "shape": [1' + b"0" * 5000 + b"]}}"
 
@@ -256,9 +240,6 @@ _ONE_PACKED = {"layer": _packed([1], 0, 1)}
 
 
 class TestNesting:
-    # Python 3.12 and 3.13 parse JSON down to a fixed depth; in a thread with a small
-    # stack the stack runs out first and the whole process crashes.
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     def test_refuses_a_header_deeper_than_safetensors_needs(self, tmp_path: Path) -> None:
         # Four levels: the header, __metadata__, an object and a list.
         header = {"__metadata__": {"a": {"b": ["c"]}}, **_ONE_PACKED}
@@ -275,6 +256,16 @@ class TestNesting:
 
         assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=4, minus=0)}
 
+    def test_does_not_count_a_lone_quote_as_a_bracket(self, tmp_path: Path) -> None:
+        header = b'{"a": "b}'
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header cannot be read as JSON"
+
     def test_does_not_count_brackets_inside_names(self, tmp_path: Path) -> None:
         name = '[[[{{{"\\'
         path = _write(tmp_path / "model.safetensors", {name: _packed([1], 0, 1)}, b"\x55")
@@ -283,8 +274,6 @@ class TestNesting:
 
 
 class TestUnusedParts:
-    # Parts the count does not use were not checked at all.
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     @pytest.mark.parametrize(
         ("metadata", "message"),
         [
@@ -304,7 +293,6 @@ class TestUnusedParts:
 
         assert str(caught.value) == message
 
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     def test_refuses_a_tensor_that_is_not_packed_with_a_damaged_shape(self, tmp_path: Path) -> None:
         header = {"norm": {"dtype": "BF16", "shape": "garbage", "data_offsets": [0, 2]}}
         path = _write(tmp_path / "model.safetensors", header, bytes(2))
@@ -324,10 +312,10 @@ class TestLimits:
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header)
 
-        raised = _in_small_stack(lambda: read_safetensors(path))
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
 
-        assert isinstance(raised, InvalidFileError)
-        assert str(raised) == "the header is nested too deeply to read"
+        assert str(caught.value) == "the header is nested too deeply to read"
 
     def test_refuses_a_number_too_long_to_read(self, tmp_path: Path) -> None:
         header = _long_number()
@@ -338,22 +326,6 @@ class TestLimits:
             read_safetensors(path)
 
         assert str(caught.value) == "the header cannot be read as JSON"
-
-    def test_refuses_a_header_whenever_json_runs_out_of_depth(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # How deep json can go depends on the machine; this does not.
-        def too_deep(*_args: object, **_kwargs: object) -> object:
-            msg = "maximum recursion depth exceeded"
-            raise RecursionError(msg)
-
-        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 1)}, b"\x55")
-        monkeypatch.setattr(json, "loads", too_deep)
-
-        with pytest.raises(InvalidFileError) as caught:
-            read_safetensors(path)
-
-        assert str(caught.value) == "the header is nested too deeply to read"
 
     def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
         # Written by hand: a JSON object with the same name twice, which json.dumps avoids.
@@ -443,9 +415,6 @@ class TestLimits:
 
         assert str(caught.value) == "tensor 'empty' begins at byte 1, inside tensor 'layer'"
 
-    # math.prod multiplied every dimension to the end, in time that grows with the square
-    # of their number; a header can hold millions.
-    @pytest.mark.xfail(strict=True, raises=TimeoutError)
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_long_shape_quickly(self, tmp_path: Path) -> None:
         path = _write(
