@@ -85,9 +85,10 @@ _PTQ1_0 = 143
 
 
 class _Part(NamedTuple):
-    """A range of places in a block, and how to count the weights in the bytes there."""
+    """A range of places in a block, the weights each byte there holds, and how to read them."""
 
     places: range
+    holds: int
     weights_of: Callable[[int, str], Weights]
 
 
@@ -125,29 +126,45 @@ def _trits(byte: int, _name: str, *, digits: int) -> Weights:
     return Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
 
 
-# Each block has a scale, a 16-bit float, and the packings give its weights and size. In
-# TQ2_0, each byte before the scale holds four weights. In TQ1_0 and PTQ1_0, the first
-# bytes hold five weights each, and the last few before the scale four. Q2_0 and PQ2_0
-# put the scale first, and each byte after it holds four weights. The weights of a byte
-# are spread over its part of the block, which changes no count.
+# Each block has a scale, a 16-bit float.
+_SCALE = 2
+
+
+def _two_bits(packing: Packing, *, scale_first: bool) -> _Blocks:
+    """Lay out a block of weights four to a byte, with its scale first or last.
+
+    Every byte but the scale's holds four weights, so the packing's size gives them all.
+    """
+    codes = packing.bits // 8 - _SCALE
+    start = _SCALE if scale_first else 0
+    return _Blocks(packing, parts=(_Part(range(start, start + codes), 4, four_weights),))
+
+
+def _base_3(packing: Packing) -> _Blocks:
+    """Lay out a block of TQ1_0's packing: bytes of five weights, then of four, then the scale.
+
+    As llama.cpp lays it out, one byte for every 64 weights holds four, and the rest of
+    the weights go five to a byte before them.
+    """
+    fours = packing.weights // 64
+    fives = (packing.weights - 4 * fours) // 5
+    return _Blocks(
+        packing,
+        parts=(
+            _Part(range(fives), 5, partial(_trits, digits=5)),
+            _Part(range(fives, fives + fours), 4, partial(_trits, digits=4)),
+        ),
+    )
+
+
+# TQ2_0 puts the scale after the weights, Q2_0 and PQ2_0 before them. The weights of a
+# byte are spread over its part of the block, which changes no count.
 _BLOCKS = {
-    _TQ2_0: _Blocks(TQ2_0, parts=(_Part(range(64), four_weights),)),
-    _TQ1_0: _Blocks(
-        TQ1_0,
-        parts=(
-            _Part(range(48), partial(_trits, digits=5)),
-            _Part(range(48, 52), partial(_trits, digits=4)),
-        ),
-    ),
-    _Q2_0: _Blocks(Q2_0, parts=(_Part(range(2, 18), four_weights),)),
-    _PQ2_0: _Blocks(PQ2_0, parts=(_Part(range(2, 34), four_weights),)),
-    _PTQ1_0: _Blocks(
-        PTQ1_0,
-        parts=(
-            _Part(range(24), partial(_trits, digits=5)),
-            _Part(range(24, 26), partial(_trits, digits=4)),
-        ),
-    ),
+    _TQ2_0: _two_bits(TQ2_0, scale_first=False),
+    _TQ1_0: _base_3(TQ1_0),
+    _Q2_0: _two_bits(Q2_0, scale_first=True),
+    _PQ2_0: _two_bits(PQ2_0, scale_first=True),
+    _PTQ1_0: _base_3(PTQ1_0),
 }
 
 # I2_S keeps a whole tensor four weights to a byte, then 32 bytes that hold its scale, a

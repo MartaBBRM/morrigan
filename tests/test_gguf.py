@@ -10,6 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import morrigan._files
+import morrigan._gguf
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
@@ -559,6 +560,19 @@ def _refused(path: Path) -> str:
 
 _ONE = [_tensor("w", [4], _I2_S, 0)]
 _ONE_DATA = _i2_s(bytes([_FOUR_ZEROS]))
+
+
+@pytest.mark.parametrize("kind", sorted(morrigan._gguf._BLOCKS))  # noqa: SLF001
+def test_each_block_type_fills_its_block_exactly(kind: int) -> None:
+    blocks = morrigan._gguf._BLOCKS[kind]  # noqa: SLF001
+    places = [place for part in blocks.parts for place in part.places]
+
+    # Every byte of the block but the 2 of its scale holds weights, each once, and they
+    # hold every weight of the block.
+    assert len(places) == len(set(places))
+    assert all(0 <= place < blocks.size for place in places)
+    assert len(places) + 2 == blocks.size
+    assert sum(len(part.places) * part.holds for part in blocks.parts) == blocks.weights
 
 
 class TestDamagedFiles:
