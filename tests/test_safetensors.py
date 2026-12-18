@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 import tempfile
 from pathlib import Path
@@ -197,3 +198,123 @@ class TestDamagedFiles:
     def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             read_safetensors(tmp_path / "missing.safetensors")
+
+
+class TestLimits:
+    # A deep header raised RecursionError, and a long number Python's ValueError.
+    @pytest.mark.xfail(strict=True, raises=(RecursionError, ValueError))
+    @pytest.mark.parametrize(
+        ("header", "message"),
+        [
+            (b"[" * 100_000 + b"]" * 100_000, "the header is nested too deeply to read"),
+            (
+                b'{"a": ' * 100_000 + b"1" + b"}" * 100_000,
+                "the header is nested too deeply to read",
+            ),
+            (
+                b'{"layer": {"dtype": "U8", "shape": [1' + b"0" * 5000 + b"]}}",
+                "the header cannot be read as JSON",
+            ),
+        ],
+        ids=["deep list", "deep object", "number of 5001 digits"],
+    )
+    def test_refuses_a_header_too_deep_or_too_long_to_read(
+        self, tmp_path: Path, header: bytes, message: str
+    ) -> None:
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == message
+
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_refuses_a_tensor_named_twice(self, tmp_path: Path) -> None:
+        # Written by hand: a JSON object with the same name twice, which json.dumps avoids.
+        header = (
+            b'{"layer": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}, '
+            b'"layer": {"dtype": "U8", "shape": [1], "data_offsets": [1, 2]}}'
+        )
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\x55\x00")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header names 'layer' twice"
+
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    @pytest.mark.parametrize(
+        "second",
+        [
+            _packed([3], 0, 3),
+            _packed([1], 1, 2),
+            {"dtype": "BF16", "shape": [1], "data_offsets": [2, 4]},
+        ],
+        ids=["same bytes", "inside", "a tensor that is not packed"],
+    )
+    def test_refuses_tensors_that_claim_the_same_bytes(
+        self, tmp_path: Path, second: dict[str, Any]
+    ) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"first": _packed([3], 0, 3), "second": second},
+            bytes([_FOUR_ZEROS] * 4),
+        )
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensors 'first' and 'second' claim the same bytes"
+
+    def test_takes_tensors_that_touch_and_empty_ones_anywhere(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"a": _packed([1], 0, 1), "b": _packed([1], 1, 2), "empty": _packed([0], 1, 1)},
+            bytes([_FOUR_ZEROS, _FOUR_ZEROS]),
+        )
+
+        assert read_safetensors(path) == {
+            "a": Weights(plus=0, zeros=4, minus=0),
+            "b": Weights(plus=0, zeros=4, minus=0),
+            "empty": Weights(plus=0, zeros=0, minus=0),
+        }
+
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_refuses_a_tensor_that_is_not_packed_with_damaged_offsets(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"norm": {"dtype": "BF16", "shape": [1], "data_offsets": [0, 9]}},
+            bytes(2),
+        )
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == (
+            "tensor 'norm' lies at bytes 0 to 9, outside the 2 bytes of data"
+        )
+
+    # The reading loop never ended.
+    @pytest.mark.xfail(strict=True, raises=TimeoutError)
+    @pytest.mark.usefixtures("no_hang")
+    def test_refuses_a_file_that_ends_while_being_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([3], 0, 3)}, b"\x55")
+        real_fstat = os.fstat
+
+        def longer(descriptor: int) -> os.stat_result:
+            # As if the file were cut short after its size was read.
+            size = real_fstat(descriptor)
+            fields = list(size)
+            fields[6] += 2  # st_size
+            return os.stat_result(fields)
+
+        monkeypatch.setattr(os, "fstat", longer)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the file ended before tensor 'layer' did"

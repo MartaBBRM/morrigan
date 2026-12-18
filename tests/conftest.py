@@ -1,4 +1,5 @@
 import decimal
+import signal
 import sys
 from collections.abc import Iterator
 
@@ -39,3 +40,18 @@ def strict_default_decimals() -> Iterator[None]:
     default.traps.update(traps)
     default.rounding = rounding
     default.Emin, default.Emax = emin, emax
+
+
+@pytest.fixture
+def no_hang() -> Iterator[None]:
+    """Fail a test that runs for more than five seconds instead of letting it hang."""
+
+    def stop(_signum: int, _frame: object) -> None:
+        msg = "the test ran for more than five seconds"
+        raise TimeoutError(msg)
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
