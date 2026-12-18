@@ -225,6 +225,7 @@ class TestDamagedFiles:
                 _packed([2, 3], 1, 2),
                 "tensor 'layer' has a byte count that does not match its shape",
             ),
+            (_packed([1], 0, 2), "tensor 'layer' has a byte count that does not match its shape"),
         ],
     )
     def test_refuses_a_damaged_tensor(self, tmp_path: Path, entry: Any, message: str) -> None:
@@ -292,6 +293,12 @@ class TestDamagedFiles:
 
         assert str(caught.value) == "tensor 'layer' reaches beyond the 1 byte of data"
 
+    def test_refuses_a_folder(self, tmp_path: Path) -> None:
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(tmp_path)
+
+        assert str(caught.value) == "the path does not lead to a regular file"
+
     def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             read_safetensors(tmp_path / "missing.safetensors")
@@ -301,7 +308,7 @@ _DEEP = 100_000
 
 
 def _deep_list() -> bytes:
-    return b"[" * _DEEP + b"]" * _DEEP
+    return b'{"a": ' + b"[" * _DEEP + b"]" * _DEEP + b"}"
 
 
 def _deep_object() -> bytes:
@@ -436,8 +443,9 @@ class TestUnusedParts:
         [
             (["format", "pt"], "the header does not nest the way a safetensors header does"),
             ({"format": 1}, "the header's __metadata__ is not an object of text"),
+            ("pt", "the header's __metadata__ is not an object of text"),
         ],
-        ids=["a list", "a number"],
+        ids=["a list", "a number", "text alone"],
     )
     def test_refuses_metadata_that_is_not_text(
         self, tmp_path: Path, metadata: Any, message: str
@@ -464,7 +472,7 @@ class TestLimits:
     @pytest.mark.parametrize(
         ("build", "message"),
         [
-            (_deep_list, "the header does not begin with {"),
+            (_deep_list, "the header does not nest the way a safetensors header does"),
             (_deep_object, "the header does not nest the way a safetensors header does"),
         ],
         ids=["list", "object"],
@@ -481,7 +489,10 @@ class TestLimits:
 
         assert str(caught.value) == message
 
+    @pytest.mark.usefixtures("int_digits_limit")
     def test_refuses_a_number_too_long_to_read(self, tmp_path: Path) -> None:
+        # Python's default limit, whatever PYTHONINTMAXSTRDIGITS says.
+        sys.set_int_max_str_digits(4300)
         header = _long_number()
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header)
