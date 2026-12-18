@@ -285,14 +285,20 @@ def test_counts_every_i2_s_weight_once(weights: list[int]) -> None:
         assert read_gguf(path) == {"w": Weights.of(weights)}
 
 
+# 64 bytes for 256 weights, the first of which does not hold four.
+_NOT_ALL_WEIGHTS = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
+
+
 class TestWeights:
-    @pytest.mark.parametrize("kind", [_I2_S, _TQ2_0])
+    @pytest.mark.parametrize(
+        ("kind", "data"),
+        [(_I2_S, _i2_s(_NOT_ALL_WEIGHTS)), (_TQ2_0, _tq2_0(_NOT_ALL_WEIGHTS))],
+        ids=["I2_S", "TQ2_0"],
+    )
     def test_refuses_a_byte_that_does_not_hold_four_weights(
-        self, tmp_path: Path, kind: int
+        self, tmp_path: Path, kind: int, data: bytes
     ) -> None:
-        packed = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
-        data, shape = (_i2_s(packed), [256]) if kind == _I2_S else (_tq2_0(packed), [256])
-        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)], data))
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], kind, 0)], data))
 
         with pytest.raises(NotTernaryError) as caught:
             read_gguf(path)
@@ -388,13 +394,15 @@ class TestDamagedFiles:
             "the header has a text longer than the rest of the file"
         )
 
-    @pytest.mark.parametrize("where", ["key", "tensor"])
-    def test_refuses_a_name_that_is_not_utf8(self, tmp_path: Path, where: str) -> None:
-        if where == "key":
-            content = _gguf([], entries=[_entry(b"\xff", _UINT8, b"\x00")])
-        else:
-            content = _gguf([_tensor(b"\xff", [1], _F32, 0)], bytes(4))
-
+    @pytest.mark.parametrize(
+        "content",
+        [
+            _gguf([], entries=[_entry(b"\xff", _UINT8, b"\x00")]),
+            _gguf([_tensor(b"\xff", [1], _F32, 0)], bytes(4)),
+        ],
+        ids=["key", "tensor"],
+    )
+    def test_refuses_a_name_that_is_not_utf8(self, tmp_path: Path, content: bytes) -> None:
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             "the header has a name that is not UTF-8 text"
         )
@@ -579,7 +587,7 @@ class TestDamagedFiles:
         tensors = [
             _tensor("a", [0], _F32, 0),
             _tensor("b", [4], _F32, 0),
-            *[_tensor("w", [4], _I2_S, 32)],
+            _tensor("w", [4], _I2_S, 32),
         ]
 
         assert read_gguf(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _ONE_DATA))) == {
@@ -593,9 +601,9 @@ class TestDamagedFiles:
             _tensor("b", [4], _F32, 64),
         ]
 
-        assert _refused(
-            _write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _i2_s(bytes(64))))
-        ) == ("tensor 'b' begins at byte 64, inside tensor 'a'")
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _i2_s(bytes(64))))
+
+        assert _refused(path) == "tensor 'b' begins at byte 64, inside tensor 'a'"
 
     def test_refuses_bytes_after_a_counted_tensor_that_belong_to_no_tensor(
         self, tmp_path: Path
