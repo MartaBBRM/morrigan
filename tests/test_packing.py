@@ -1,4 +1,3 @@
-import decimal
 import sys
 from fractions import Fraction
 
@@ -50,7 +49,6 @@ class TestLeastBits:
 
         assert least_bits(count) == expected
 
-    @pytest.mark.xfail(strict=True, raises=decimal.Inexact)
     @pytest.mark.usefixtures("strict_decimals")
     def test_ignores_the_callers_decimal_context(self) -> None:
         assert least_bits(10**12) == 1_584_962_500_722

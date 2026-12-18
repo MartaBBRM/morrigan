@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from decimal import Decimal, localcontext
+from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 from typing import SupportsIndex
 
@@ -22,8 +22,9 @@ def _log2_3_between(digits: int) -> tuple[Fraction, Fraction]:
     quotient is within three units of its last digit. Ten units either side cover that,
     and the bounds are exact Fractions, so nothing that uses them rounds again.
     """
-    with localcontext() as context:
-        context.prec = digits
+    # A fresh context, not a copy of the caller's, whose traps or settings could change
+    # the result or refuse to round.
+    with localcontext(Context(prec=digits)):
         log2_3 = Fraction(Decimal(3).ln() / Decimal(2).ln())
     slack = Fraction(1, 10 ** (digits - 2))
     return log2_3 - slack, log2_3 + slack
