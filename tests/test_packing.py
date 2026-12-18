@@ -49,13 +49,21 @@ class TestLeastBits:
 
         assert least_bits(count) == expected
 
-    def test_keeps_trying_with_more_digits_until_it_can_decide(
+    def test_asks_for_more_digits_until_the_bounds_agree(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # With one spare digit the first try cannot decide, so the retries are what answer.
-        monkeypatch.setattr(morrigan._packing, "_SPARE_DIGITS", 1)  # noqa: SLF001
+        real = morrigan._packing._log2_3_between  # noqa: SLF001
+        asked = []
 
-        assert least_bits(10**12) == 1_584_962_500_722
+        def vague_at_first(digits: int) -> tuple[Fraction, Fraction]:
+            asked.append(digits)
+            return (Fraction(1), Fraction(2)) if len(asked) < 3 else real(digits)
+
+        monkeypatch.setattr(morrigan._packing, "_log2_3_between", vague_at_first)  # noqa: SLF001
+
+        assert least_bits(5) == 8
+        # 5 has 3 bits; 20 spare digits at first, and 20 more each time.
+        assert asked == [23, 43, 63]
 
     def test_is_the_same_through_weights(self) -> None:
         assert Weights(plus=2, zeros=1, minus=2).least_bits == 8

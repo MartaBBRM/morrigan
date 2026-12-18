@@ -82,6 +82,8 @@ def _standard(value: object) -> Fraction | None:
     A subclass is read through its base type, never through methods it may override.
     """
     if _is(value, int):
+        # Only for speed: without this branch an int would still be read correctly, as
+        # operator.index returns a plain int and ignores the __index__ of an int subclass.
         return Fraction(int.__index__(value))
     if _is(value, float):
         return Fraction(*float.as_integer_ratio(value))
