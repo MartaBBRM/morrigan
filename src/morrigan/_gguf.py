@@ -29,9 +29,12 @@ _VERSION = 3
 # Version 3 written by a big-endian machine: its bytes come the other way round.
 _BIG_ENDIAN_VERSION = 3 << 24
 _MOST_DIMENSIONS = 4
-# GGUF caps a key at 65,535 bytes and a tensor's name at 64; llama.cpp takes one byte less
-# for a name, which it ends with a zero. A dimension is stored in 64 bits, but llama.cpp
-# reads it as a signed number, so one of 2**63 or more cannot come from a working file.
+# The longest key and tensor name come from GGUF's description, 65,535 and 64 bytes, not
+# from llama.cpp, which takes keys of up to 1 GiB and names of up to 63 bytes, as it ends
+# each with a zero. No count depends on a name, so the format's own limits are enough: they
+# only keep a damaged length from filling the memory. A dimension is stored in 64 bits, but
+# llama.cpp reads it as a signed number, so one of 2**63 or more cannot come from a file it
+# loads.
 _LONGEST_KEY = 65_535
 _LONGEST_TENSOR_NAME = 64
 _LARGEST_DIMENSION = 2**63 - 1
