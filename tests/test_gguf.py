@@ -21,8 +21,8 @@ _UINT8, _UINT32, _FLOAT32, _BOOL, _TEXT, _ARRAY, _UINT64 = 0, 4, 6, 7, 8, 9, 10
 # Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
 _ONE_ZERO_MINUS_ZERO = 0b01_00_01_10
 _FOUR_ZEROS = 0b01_01_01_01
-# A byte whose lowest 2 bits are 3, which stands for no weight.
-_NOT_FOUR_WEIGHTS = 0b01_01_01_11
+# A byte whose lowest 2 bits are 3, the code for 2: three zeros and a weight of 2.
+_A_WEIGHT_OF_TWO = 0b01_01_01_11
 # Bytes that are no weights at all: a scale, or padding, made of them shows it is skipped.
 _NOT_WEIGHTS = 0xFF
 
@@ -489,18 +489,18 @@ def test_counts_every_i2_s_weight_once(weights: list[int]) -> None:
         assert read_gguf(path) == {"w": Weights.of(weights)}
 
 
-# 64 bytes for 256 weights, the first of which does not hold four.
-_NOT_ALL_WEIGHTS = bytes([_NOT_FOUR_WEIGHTS]) + bytes([_FOUR_ZEROS]) * 63
+# 64 bytes for 256 weights, the first holding the code for 2.
+_WITH_A_TWO = bytes([_A_WEIGHT_OF_TWO]) + bytes([_FOUR_ZEROS]) * 63
 
 
 class TestWeights:
     @pytest.mark.parametrize(
         ("kind", "data"),
         [
-            (_I2_S, _i2_s(_NOT_ALL_WEIGHTS)),
-            (_TQ2_0, _tq2_0(_NOT_ALL_WEIGHTS)),
-            (_Q2_0, _q2_0(_NOT_ALL_WEIGHTS)),
-            (_PQ2_0, _pq2_0(_NOT_ALL_WEIGHTS)),
+            (_I2_S, _i2_s(_WITH_A_TWO)),
+            (_TQ2_0, _tq2_0(_WITH_A_TWO)),
+            (_Q2_0, _q2_0(_WITH_A_TWO)),
+            (_PQ2_0, _pq2_0(_WITH_A_TWO)),
         ],
         ids=["I2_S", "TQ2_0", "Q2_0", "PQ2_0"],
     )
