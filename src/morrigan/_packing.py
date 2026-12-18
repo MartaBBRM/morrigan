@@ -19,14 +19,16 @@ def _log2_3_between(digits: int) -> tuple[Fraction, Fraction]:
     """Return a lower and an upper bound of log2(3), worked out to `digits` digits.
 
     Decimal's ln is correctly rounded and the division adds one more rounding, so the
-    quotient is within three units of its last digit. Ten units either side cover that,
-    and the bounds are exact Fractions, so nothing that uses them rounds again.
+    quotient is within three units of its last digit, or about four if ln(2) loses a
+    digit as a subnormal (see below). Ten units either side cover that, and the bounds
+    are exact Fractions, so nothing that uses them rounds again.
     """
     # A Context takes every field it is not given from decimal.DefaultContext, which
     # anyone can change. Of those fields only the traps could change the outcome here, by
     # refusing to round, so there are none. Any rounding mode stays within one unit of
-    # the last digit, which the slack covers, and ln(2), ln(3) and log2(3) lie near 1,
-    # inside the exponents of any context; the tests try the narrowest.
+    # the last digit, which the slack covers. In the narrowest exponents a context can
+    # have (Emin = 0), ln(2) = 0.69... is a subnormal and loses one digit; the slack
+    # covers that too. The tests try the narrowest.
     exact_enough = Context(prec=digits, traps=[])
     with localcontext(exact_enough):
         log2_3 = Fraction(Decimal(3).ln() / Decimal(2).ln())
