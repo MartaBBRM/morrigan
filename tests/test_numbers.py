@@ -61,16 +61,12 @@ class _DisguisedFloat(float):
         return (1, 1)
 
 
-# Proxies of floats and Decimals were read as if they were the real thing, which failed.
-_UNREAD = pytest.mark.xfail(strict=True, raises=TypeError)
-
-
 @pytest.mark.parametrize(
     "one",
     [
-        pytest.param(1.0, marks=_UNREAD, id="float"),
+        pytest.param(1.0, id="float"),
         pytest.param(Fraction(1), id="Fraction"),
-        pytest.param(Decimal(1), marks=_UNREAD, id="Decimal"),
+        pytest.param(Decimal(1), id="Decimal"),
         pytest.param(1, id="int"),
     ],
 )
@@ -81,9 +77,9 @@ def test_a_proxy_of_a_weight_is_read_through_itself(one: Any) -> None:
 @pytest.mark.parametrize(
     "cost",
     [
-        pytest.param(0.5, marks=_UNREAD, id="float"),
+        pytest.param(0.5, id="float"),
         pytest.param(Fraction(1, 2), id="Fraction"),
-        pytest.param(Decimal("0.5"), marks=_UNREAD, id="Decimal"),
+        pytest.param(Decimal("0.5"), id="Decimal"),
         pytest.param(2, id="int"),
     ],
 )
@@ -93,8 +89,6 @@ def test_a_proxy_of_a_cost_is_read_through_itself(cost: Any) -> None:
     assert operations.energy(add=_Proxy(cost), multiply=0) == 2 * Fraction(cost)
 
 
-# Something that only said it was a float or an int got an internal TypeError.
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 @pytest.mark.parametrize("pretender", [_PretendFloat, _PretendInt])
 def test_something_that_only_says_it_is_a_number_is_refused(pretender: type) -> None:
     with pytest.raises(TypeError) as caught:
@@ -103,8 +97,6 @@ def test_something_that_only_says_it_is_a_number_is_refused(pretender: type) -> 
     assert str(caught.value) == (f"weight at position 0 must be a number, not {pretender.__name__}")
 
 
-# A float that said it was an int was read through its own __index__, as 1.
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
 def test_a_float_that_hides_its_class_is_read_by_its_real_value() -> None:
     with pytest.raises(NotTernaryError) as caught:
         Weights.of([_DisguisedFloat(0.5)])
