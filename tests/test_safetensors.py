@@ -278,10 +278,16 @@ class TestNesting:
 
         assert str(caught.value) == "the header cannot be read as JSON"
 
-    def test_scans_a_long_string_in_little_memory(self) -> None:
-        # Without a possessive match the regular expression keeps a way back for every
-        # character of a string: about 117 MB for this one, and a crash for 100 MB.
-        text = '{"k": "' + "a" * 1_000_000 + '"}'
+    @pytest.mark.parametrize(
+        "inside",
+        ['\\"' * 500_000, "a\\n" * 333_333],
+        ids=["escaped quotes", "letters and escapes"],
+    )
+    def test_scans_a_long_string_in_little_memory(self, inside: str) -> None:
+        # Without a possessive repeat over its escapes, the regular expression keeps a way
+        # back for every escape of a string: 40 to 60 MB for these, a crash for 100 MB.
+        # A string with no escape would not show it.
+        text = '{"k": "' + inside + '"}'
         tracemalloc.start()
         try:
             morrigan._safetensors._depth(text)  # noqa: SLF001
