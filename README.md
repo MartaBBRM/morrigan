@@ -64,13 +64,15 @@ spend a little more, to be quick to unpack or to store a shared scale. Morrigan 
 the common ones and gives the exact size, the padding of a last, partial block included:
 
 ```python
->>> from morrigan import FIVE_PER_BYTE, FLOAT16, TQ1_0, TQ2_0, TWO_BITS
+>>> from morrigan import FIVE_PER_BYTE, FLOAT16, PTQ1_0, TQ1_0, TQ2_0, TWO_BITS
 >>> layer.bits(FLOAT16) // 8
 33554432
 >>> layer.bits(TWO_BITS) // 8
 4194304
 >>> layer.bits(TQ2_0) // 8
 4325376
+>>> layer.bits(PTQ1_0) // 8
+3670016
 >>> layer.bits(TQ1_0) // 8
 3538944
 >>> layer.bits(FIVE_PER_BYTE) // 8
@@ -88,6 +90,7 @@ the smallest k with 2**k ≥ 3**count.
 | `TWO_BITS` | 2 | each weight in 2 bits, four to a byte |
 | `FIVE_PER_BYTE` | 1.6 | five weights as one base-3 number: 3**5 = 243 fits in 256 |
 | `TQ1_0` | 1.6875 | GGUF type: 256 weights in 54 bytes, a 16-bit scale included |
+| `PTQ1_0` | 1.75 | GGUF type: 128 weights in 28 bytes, a 16-bit scale included |
 | `TQ2_0` | 2.0625 | GGUF type: 256 weights at 2 bits and a 16-bit scale, 66 bytes |
 | `INT8`, `FLOAT16`, `FLOAT32` | 8, 16, 32 | one ordinary number a weight |
 
@@ -202,6 +205,25 @@ Microsoft also publishes BitNet b1.58 2B4T as a
 [GGUF file](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf), with its weights in
 I2_S. `read_gguf` finds the same 210 tensors there, under other names, and the same counts
 as in the safetensors file, tensor by tensor.
+
+PrismML publishes [Ternary Bonsai 2 2B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf)
+with its weights in PTQ1_0. `read_gguf` finds 1,880,096,768 ternary weights there, in 151
+tensors, the embeddings among them, and a model unlike BitNet b1.58 2B4T:
+
+```python
+>>> bonsai = Weights(plus=632_755_984, zeros=613_637_416, minus=633_703_368)
+>>> bonsai.count
+1880096768
+>>> [f"{part / bonsai.count:.1%}" for part in (bonsai.zeros, bonsai.plus, bonsai.minus)]
+['32.6%', '33.7%', '33.7%']
+
+```
+
+About a third of the weights are zeros, and every tensor is close to that, from 32.3% to
+32.8%, where BitNet b1.58 2B4T has 42.2% overall and 36% to 60% by tensor. PrismML's
+[whitepaper](https://github.com/PrismML-Eng/Bonsai-demo/blob/main/bonsai-2-small-whitepaper.pdf)
+describes the format and a Hadamard rotation of the weights, but not how each weight
+becomes -1, 0 or 1: Morrigan shows what came out, not why.
 
 GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
 llama.cpp itself over time, give some of the numbers above 35 to different types.
