@@ -12,9 +12,15 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
+# Red until TQ1_0 and PTQ1_0 are counted: TQ1_0 raises NotImplementedError, and PTQ1_0 is
+# left out, so its counts are missing and its rows are not checked.
+_TQ1_0_YET = pytest.mark.xfail(strict=True, raises=NotImplementedError)
+_PTQ1_0_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
+_PTQ1_0_ROWS_YET = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
-_TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
+_TQ1_0, _TQ2_0, _I2_S, _PTQ1_0, _F32 = 34, 35, 36, 143, 0
 _UINT8, _UINT32, _FLOAT32, _BOOL, _TEXT, _ARRAY, _UINT64 = 0, 4, 6, 7, 8, 9, 10
 
 # Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
@@ -80,6 +86,49 @@ def _tq2_0(packed: bytes) -> bytes:
     )
 
 
+def _five_trits(weights: Sequence[int]) -> int:
+    """Pack up to five weights into a byte as llama.cpp does.
+
+    The weights, stored plus one, are the digits of a number in base 3, the first one
+    most significant; fewer than five are shifted up to the most significant digits.
+    That number, below 243, is scaled to a byte, 256/243 of it rounded up.
+    """
+    value = 0
+    for weight in weights:
+        value = value * 3 + weight + 1
+    for _ in range(5 - len(weights)):
+        value *= 3
+    return -(-value * 256 // 243)
+
+
+def _trit_blocks(weights: Sequence[int], stages: Sequence[int], fours: int) -> bytes:
+    """Put weights in blocks of TQ1_0 or PTQ1_0, as quantize_row_tq1_0_ref does.
+
+    In each stage of `stage` bytes, byte m holds weights m, m + stage, ... m + 4 * stage
+    of the stage's 5 * stage weights. The last `4 * fours` weights take `fours` bytes, four
+    to a byte the same way. Each block ends with two bytes of scale.
+    """
+    size = 5 * sum(stages) + 4 * fours
+    blocks = b""
+    for at in range(0, len(weights), size):
+        block = weights[at : at + size]
+        packed = []
+        for stage in stages:
+            part, block = block[: 5 * stage], block[5 * stage :]
+            packed += [_five_trits(part[m::stage]) for m in range(stage)]
+        packed += [_five_trits(block[h::fours]) for h in range(fours)]
+        blocks += bytes(packed) + bytes([_NOT_WEIGHTS]) * 2
+    return blocks
+
+
+def _tq1_0(weights: Sequence[int]) -> bytes:
+    return _trit_blocks(weights, [32, 16], 4)
+
+
+def _ptq1_0(weights: Sequence[int]) -> bytes:
+    return _trit_blocks(weights, [16, 8], 2)
+
+
 class TestCounting:
     def test_counts_an_i2_s_tensor(self, tmp_path: Path) -> None:
         data = _i2_s(bytes([_ONE_ZERO_MINUS_ZERO, _FOUR_ZEROS]))
@@ -99,6 +148,40 @@ class TestCounting:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256, 3], _TQ2_0, 0)], data))
 
         assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
+
+    @_TQ1_0_YET
+    def test_counts_a_tq1_0_tensor(self, tmp_path: Path) -> None:
+        # The weights packed five to a byte, then the 16 packed four to a byte.
+        weights = [1] * 100 + [0] * 100 + [-1] * 40 + [-1] * 10 + [1] * 6
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], _tq1_0(weights)))
+
+        assert read_gguf(path) == {"w": Weights(plus=106, zeros=100, minus=50)}
+
+    @_PTQ1_0_YET
+    def test_counts_a_ptq1_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
+        weights = ([1] * 120 + [-1] * 8) + ([0] * 120 + [1] * 8)
+        data = _ptq1_0(weights)
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [128, 2], _PTQ1_0, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=128, zeros=120, minus=8)}
+
+    @_TQ1_0_YET
+    def test_finds_the_byte_size_of_tq1_0_and_ptq1_0(self, tmp_path: Path) -> None:
+        # 54 bytes a block of 256 weights, 28 a block of 128: each next tensor begins
+        # right after the padding, or the layout would be refused.
+        tensors = [
+            _tensor("a", [256], _TQ1_0, 0),
+            _tensor("b", [128, 3], _PTQ1_0, 64),
+            _tensor("c", [4], _I2_S, 160),
+        ]
+        data = _tq1_0([0] * 256) + bytes(10) + _ptq1_0([0] * 384) + bytes(12) + _ONE_DATA
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
+
+        assert read_gguf(path) == {
+            "a": Weights(plus=0, zeros=256, minus=0),
+            "b": Weights(plus=0, zeros=384, minus=0),
+            "c": Weights(plus=0, zeros=4, minus=0),
+        }
 
     def test_counts_each_tensor_and_leaves_out_the_rest(self, tmp_path: Path) -> None:
         first = _i2_s(bytes([_FOUR_ZEROS]))
@@ -246,6 +329,17 @@ class TestCounting:
             "b": Weights(plus=0, zeros=4, minus=0),
         }
 
+    @_TQ1_0_YET
+    def test_reads_tq1_0_a_piece_at_a_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(morrigan._files, "CHUNK", 100)  # noqa: SLF001
+        weights = [1] * 256 + [0] * 256 + [-1] * 256
+        data = _tq1_0(weights)
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [768], _TQ1_0, 0)], data))
+
+        assert read_gguf(path) == {"w": Weights(plus=256, zeros=256, minus=256)}
+
     def test_reads_a_large_tensor_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -274,6 +368,28 @@ class TestCounting:
 
 
 _WEIGHTS = st.sampled_from([-1, 0, 1])
+
+
+@_TQ1_0_YET
+@given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
+def test_counts_every_tq1_0_weight_once(weights: list[int]) -> None:
+    data = _tq1_0(weights)
+    with tempfile.TemporaryDirectory() as folder:
+        tensor = _tensor("w", [len(weights)], _TQ1_0, 0)
+        path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
+
+        assert read_gguf(path) == {"w": Weights.of(weights)}
+
+
+@_PTQ1_0_YET
+@given(st.lists(_WEIGHTS, min_size=128, max_size=512).map(lambda w: w[: len(w) // 128 * 128]))
+def test_counts_every_ptq1_0_weight_once(weights: list[int]) -> None:
+    data = _ptq1_0(weights)
+    with tempfile.TemporaryDirectory() as folder:
+        tensor = _tensor("w", [len(weights)], _PTQ1_0, 0)
+        path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
+
+        assert read_gguf(path) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
@@ -320,13 +436,42 @@ class TestWeights:
             str(caught.value) == "tensor 'w' has a byte 0b01010111 that does not hold four weights"
         )
 
-    def test_does_not_count_tq1_0_yet(self, tmp_path: Path) -> None:
-        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], bytes(54)))
+    @_TQ1_0_YET
+    @pytest.mark.parametrize("byte", range(256))
+    def test_reads_every_byte_of_tq1_0_as_weights(self, tmp_path: Path, byte: int) -> None:
+        # llama.cpp reads digit n of a byte as (byte * 3**n mod 256) * 3 // 256, which is
+        # digit n + 1 of byte * 3**5 / 256 in base 3: any byte gives five digits.
+        digits = [byte * 3 ** (n + 1) // 256 % 3 for n in range(5)]
+        five = Weights.of(digit - 1 for digit in digits)
+        four = Weights.of(digit - 1 for digit in digits[:4])
+        block = bytes([byte]) * 52 + bytes([_NOT_WEIGHTS]) * 2
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], block))
 
-        with pytest.raises(NotImplementedError) as caught:
-            read_gguf(path)
+        # 48 bytes of five weights, then 4 of four.
+        assert read_gguf(path) == {
+            "w": Weights(
+                plus=48 * five.plus + 4 * four.plus,
+                zeros=48 * five.zeros + 4 * four.zeros,
+                minus=48 * five.minus + 4 * four.minus,
+            )
+        }
 
-        assert str(caught.value) == "Morrigan cannot count TQ1_0 tensors yet"
+    @_TQ1_0_YET
+    @pytest.mark.parametrize(
+        ("byte", "weights"),
+        [
+            (0, Weights(plus=0, zeros=0, minus=256)),
+            (0x80, Weights(plus=0, zeros=256, minus=0)),
+            (0xFF, Weights(plus=256, zeros=0, minus=0)),
+        ],
+    )
+    def test_reads_bytes_of_tq1_0_that_hold_one_weight_over_and_over(
+        self, tmp_path: Path, byte: int, weights: Weights
+    ) -> None:
+        block = bytes([byte]) * 52 + bytes([_NOT_WEIGHTS]) * 2
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], block))
+
+        assert read_gguf(path) == {"w": weights}
 
 
 def _refused(path: Path) -> str:
@@ -567,6 +712,23 @@ class TestDamagedFiles:
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             f"tensor 'w' has rows of {row} weights, not whole blocks of 256"
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "row", "block"),
+        [
+            pytest.param(_TQ1_0, 128, 256, marks=_TQ1_0_YET),
+            pytest.param(_PTQ1_0, 64, 128, marks=_PTQ1_0_ROWS_YET),
+            pytest.param(_PTQ1_0, 129, 128, marks=_PTQ1_0_ROWS_YET),
+        ],
+    )
+    def test_refuses_trit_rows_that_are_not_whole_blocks(
+        self, tmp_path: Path, kind: int, row: int, block: int
+    ) -> None:
+        content = _gguf([_tensor("w", [row, 2], kind, 0)], bytes(54 * 4))
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            f"tensor 'w' has rows of {row} weights, not whole blocks of {block}"
         )
 
     def test_refuses_tq2_0_without_dimensions(self, tmp_path: Path) -> None:
