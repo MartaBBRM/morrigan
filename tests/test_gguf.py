@@ -12,6 +12,11 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
+# Red until GGUF files are checked as these tests ask: a damaged file still read, or
+# refused with another message.
+_NOT_REFUSED_YET = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+_OTHER_MESSAGE_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
+
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
@@ -173,17 +178,7 @@ class TestCounting:
             _entry("f64", 12, bytes(8)),
             _entry("texts", _ARRAY, struct.pack("<IQ", _TEXT, 2) + _text("a") + _text("bc")),
             _entry("numbers", _ARRAY, struct.pack("<IQ", _FLOAT32, 3) + bytes(12)),
-            _entry(
-                "arrays",
-                _ARRAY,
-                struct.pack("<IQ", _ARRAY, 3)
-                + struct.pack("<IQ", _UINT8, 1)
-                + b"\x01"
-                + struct.pack("<IQ", _TEXT, 1)
-                + _text("x")
-                + struct.pack("<IQ", _UINT64, 2)
-                + bytes(16),
-            ),
+            _entry("longs", _ARRAY, struct.pack("<IQ", _UINT64, 2) + bytes(16)),
             _entry("empty", _ARRAY, struct.pack("<IQ", _UINT8, 0)),
             # Not UTF-8: texts among the values are not decoded, as no count needs them.
             _entry("raw", _TEXT, _text(b"\xff")),
@@ -199,12 +194,43 @@ class TestCounting:
             _entry("u8", _UINT8, b"\x01"),
             _entry("name", _TEXT, _text("bitnet")),
             _entry("bytes", _ARRAY, struct.pack("<IQ", _UINT8, 3) + bytes(3)),
+            _entry("longs", _ARRAY, struct.pack("<IQ", _UINT64, 2) + bytes(16)),
+            # Empty texts, 8 bytes each, the fewest an item of an array can take.
+            _entry("texts", _ARRAY, struct.pack("<IQ", _TEXT, 3) + _text("") * 3),
+            _entry("general.alignment", _UINT32, struct.pack("<I", 32)),
         ],
-        ids=["number", "text", "array"],
+        ids=["number", "text", "bytes", "numbers", "empty texts", "alignment"],
     )
     def test_reads_a_value_that_ends_the_file(self, tmp_path: Path, last: bytes) -> None:
         # No padding and no data: the file ends with the last byte of its last value.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + last
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+
+    def test_reads_metadata_entries_that_end_the_file(self, tmp_path: Path) -> None:
+        # 14 bytes each, the fewest an entry takes: a key of 1 byte and a value of 1.
+        entries = _entry("a", _UINT8, b"\x01") + _entry("b", _UINT8, b"\x02")
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + entries
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+
+    @pytest.mark.parametrize("length", [1, 65_535])
+    def test_reads_a_key_as_long_as_gguf_allows(self, tmp_path: Path, length: int) -> None:
+        content = _gguf([], entries=[_entry("k" * length, _UINT8, b"\x01")])
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+
+    def test_reads_a_tensor_name_as_long_as_gguf_allows(self, tmp_path: Path) -> None:
+        name = "n" * 64
+        content = _gguf([_tensor(name, [4], _I2_S, 0)], _ONE_DATA)
+
+        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {
+            name: Weights(plus=0, zeros=4, minus=0)
+        }
+
+    def test_reads_the_largest_dimension_gguf_allows(self, tmp_path: Path) -> None:
+        # A tensor of a type Morrigan does not read: only its shape is checked.
+        content = _gguf([_tensor("w", [2**63 - 1], _F32, 0)])
 
         assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
 
@@ -224,14 +250,6 @@ class TestCounting:
             "a": Weights(plus=0, zeros=4, minus=0),
             "b": Weights(plus=0, zeros=4, minus=0),
         }
-
-    def test_reads_arrays_nested_deeper_than_any_recursion_goes(self, tmp_path: Path) -> None:
-        depth = 100_000
-        value = struct.pack("<IQ", _ARRAY, 1) * depth + struct.pack("<IQ", _UINT8, 1) + b"\x01"
-        content = _gguf([], entries=[_entry("deep", _ARRAY, value)])
-        path = _write(tmp_path / "m.gguf", content)
-
-        assert read_gguf(path) == {}
 
     def test_reads_a_large_tensor_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -380,15 +398,18 @@ class TestDamagedFiles:
             "the header claims 2 tensors, more than the file can hold"
         )
 
+    @_NOT_REFUSED_YET
     def test_refuses_more_metadata_entries_than_the_file_can_hold(self, tmp_path: Path) -> None:
-        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("", _UINT8, b"\x00") + bytes(12)
+        # One entry of 14 bytes, the fewest an entry takes, and 13 bytes: 1 too few for two.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("a", _UINT8, b"\x00") + bytes(13)
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             "the header claims 2 metadata entries, more than the file can hold"
         )
 
     def test_refuses_a_text_longer_than_the_rest_of_the_file(self, tmp_path: Path) -> None:
-        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 2**63) + bytes(16)
+        value = struct.pack("<Q", 2**63) + bytes(16)
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + _entry("t", _TEXT, value)
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             "the header has a text longer than the rest of the file"
@@ -405,6 +426,64 @@ class TestDamagedFiles:
     def test_refuses_a_name_that_is_not_utf8(self, tmp_path: Path, content: bytes) -> None:
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             "the header has a name that is not UTF-8 text"
+        )
+
+    @_NOT_REFUSED_YET
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            (
+                _gguf([], entries=[_entry("k" * 65_536, _UINT8, b"\x01")]),
+                "the header has a key of 65536 bytes, more than the 65535 GGUF allows",
+            ),
+            (
+                _gguf([_tensor("n" * 65, [4], _F32, 0)], bytes(16)),
+                "the header has a tensor name of 65 bytes, more than the 64 GGUF allows",
+            ),
+        ],
+        ids=["key", "tensor name"],
+    )
+    def test_refuses_a_name_longer_than_gguf_allows(
+        self, tmp_path: Path, content: bytes, message: str
+    ) -> None:
+        assert _refused(_write(tmp_path / "m.gguf", content)) == message
+
+    @_OTHER_MESSAGE_YET
+    def test_refuses_a_huge_name_length_before_reading_it(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 2**64 - 1) + bytes(8)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header has a key of 18446744073709551615 bytes, more than the 65535 GGUF allows"
+        )
+
+    @_NOT_REFUSED_YET
+    def test_refuses_an_empty_metadata_key(self, tmp_path: Path) -> None:
+        content = _gguf([], entries=[_entry("", _UINT8, b"\x01")])
+
+        assert (
+            _refused(_write(tmp_path / "m.gguf", content)) == "the header has an empty metadata key"
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(
+                struct.pack("<IQ", _ARRAY, 2) + (struct.pack("<IQ", _UINT8, 1) + b"\x01") * 2,
+                marks=_NOT_REFUSED_YET,
+            ),
+            # An empty array inside an array, followed by another entry.
+            pytest.param(
+                struct.pack("<IQ", _ARRAY, 1) + struct.pack("<IQ", _UINT8, 0),
+                marks=_NOT_REFUSED_YET,
+            ),
+        ],
+        ids=["full", "empty"],
+    )
+    def test_refuses_an_array_of_arrays(self, tmp_path: Path, value: bytes) -> None:
+        entries = [_entry("a", _ARRAY, value), _entry("b", _UINT8, b"\x01")]
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf([], entries=entries))) == (
+            "metadata 'a' is an array of arrays, which GGUF files do not hold"
         )
 
     def test_refuses_a_metadata_key_given_twice(self, tmp_path: Path) -> None:
@@ -436,9 +515,7 @@ class TestDamagedFiles:
             "metadata 'odd' has a value of unknown type 13"
         )
 
-    @pytest.mark.parametrize(
-        ("kind", "size"), [(_UINT8, 1), (_UINT64, 8), (_TEXT, 8), (_ARRAY, 12)]
-    )
+    @pytest.mark.parametrize(("kind", "size"), [(_UINT8, 1), (_UINT64, 8), (_TEXT, 8)])
     def test_refuses_an_array_longer_than_the_rest_of_the_file(
         self, tmp_path: Path, kind: int, size: int
     ) -> None:
@@ -461,6 +538,15 @@ class TestDamagedFiles:
 
     def test_refuses_a_file_of_nothing_but_gguf(self, tmp_path: Path) -> None:
         assert _refused(_write(tmp_path / "m.gguf", b"GGUF")) == "the file ended inside its header"
+
+    def test_refuses_an_array_of_texts_just_too_long_for_the_rest(self, tmp_path: Path) -> None:
+        # 5 texts take at least 40 bytes, and only 39 are left.
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
+        content += _entry("texts", _ARRAY, struct.pack("<IQ", _TEXT, 5)) + bytes(39)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "metadata 'texts' has an array longer than the rest of the file"
+        )
 
     def test_refuses_a_text_in_an_array_longer_than_the_rest(self, tmp_path: Path) -> None:
         value = struct.pack("<IQ", _TEXT, 1) + struct.pack("<Q", 100)
@@ -512,24 +598,16 @@ class TestDamagedFiles:
             "tensor 'w' has rows of 1 weight, not whole blocks of 256"
         )
 
-    @pytest.mark.parametrize(
-        ("shape", "weights"), [([1], "1 weight"), ([6], "6 weights"), ([7, 1], "7 weights")]
-    )
+    @_OTHER_MESSAGE_YET
+    # A tensor of no dimensions holds one value, too few for I2_S.
+    @pytest.mark.parametrize("shape", [[], [1], [6], [7, 1], [2**62 + 1, 3]])
     def test_refuses_i2_s_weights_that_do_not_fill_whole_bytes(
-        self, tmp_path: Path, shape: list[int], weights: str
+        self, tmp_path: Path, shape: list[int]
     ) -> None:
         content = _gguf([_tensor("w", shape, _I2_S, 0)], _i2_s(bytes(2)))
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            f"tensor 'w' has {weights}, not a multiple of 4"
-        )
-
-    def test_refuses_i2_s_without_dimensions(self, tmp_path: Path) -> None:
-        # A tensor of no dimensions holds one value, too few for I2_S.
-        content = _gguf([_tensor("w", [], _I2_S, 0)], _i2_s(bytes(1)))
-
-        assert _refused(_write(tmp_path / "m.gguf", content)) == (
-            "tensor 'w' has 1 weight, not a multiple of 4"
+            "tensor 'w' has a number of weights that is not a multiple of 4"
         )
 
     @pytest.mark.parametrize("kind", [_I2_S, _F32])
@@ -565,11 +643,35 @@ class TestDamagedFiles:
             "w": Weights(plus=0, zeros=4, minus=0)
         }
 
+    @_NOT_REFUSED_YET
+    @pytest.mark.parametrize("kind", [_I2_S, _F32])
+    def test_refuses_bytes_before_the_first_tensor(self, tmp_path: Path, kind: int) -> None:
+        content = _gguf([_tensor("w", [4], kind, 64)], bytes(64) + _ONE_DATA)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "bytes 0 to 64 of the data belong to no tensor"
+        )
+
+    @_NOT_REFUSED_YET
+    @pytest.mark.parametrize("shape", [[2**63], [4, 2**64 - 1]])
+    def test_refuses_a_dimension_larger_than_gguf_allows(
+        self, tmp_path: Path, shape: list[int]
+    ) -> None:
+        content = _gguf([_tensor("w", shape, _F32, 0)])
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "tensor 'w' has a dimension of 2**63 or more"
+        )
+
     def test_refuses_tensors_out_of_order(self, tmp_path: Path) -> None:
-        tensors = [_tensor("a", [4], _F32, 64), _tensor("b", [4], _F32, 32)]
+        tensors = [
+            _tensor("a", [4], _F32, 0),
+            _tensor("b", [4], _F32, 64),
+            _tensor("c", [4], _F32, 32),
+        ]
 
         assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(80)))) == (
-            "tensor 'b' begins at byte 32, before tensor 'a' at byte 64"
+            "tensor 'c' begins at byte 32, before tensor 'b' at byte 64"
         )
 
     @pytest.mark.parametrize("offset", [0, 32])
