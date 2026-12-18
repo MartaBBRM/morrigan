@@ -145,25 +145,28 @@ When a model answers one input at a time and its weights do not fit in a cache, 
 weight comes from memory once for each input. `read_energy` gives what that costs, from
 the bits the weights take in a packing and what reading one bit costs, a number you give,
 as for arithmetic. Horowitz, in
-[Computing's Energy Problem](https://doi.org/10.1109/ISSCC.2014.6757323) (ISSCC 2014), puts
-moving data to and from DRAM at over 20 picojoules a bit, at 45 nm:
+[Computing's Energy Problem](https://doi.org/10.1109/ISSCC.2014.6757323) (ISSCC 2014), gives
+rough costs at 45 nm in one table, Figure 1.1.9: reading 64 bits from DRAM costs 1.3 to
+2.6 nanojoules, 20.3 to 40.6 picojoules a bit, while an 8-bit addition costs 0.03
+picojoules and an 8-bit multiplication 0.2. With the lower DRAM figure:
 
 ```python
->>> dram = 20
+>>> dram = Fraction(1300, 64)
 >>> layer.read_energy(TWO_BITS, bit=dram)
-Fraction(671088640, 1)
->>> layer.read_energy(TQ1_0, bit=dram)
-Fraction(566231040, 1)
->>> layer.least_bits * dram
-531825180
+Fraction(681574400, 1)
+>>> int8_45nm = {"add": Fraction("0.03"), "multiply": Fraction("0.2")}
+>>> layer.operations.energy(**int8_45nm)
+Fraction(300000, 1)
+>>> layer.dense_operations.energy(**int8_45nm)
+Fraction(96468992, 25)
 
 ```
 
-About 671 microjoules for one input, at 2 bits a weight: some 9,600 times the arithmetic
-of the ternary layer above, 520 times that of as many ordinary weights in 8-bit integers,
-and still 80 times in 16-bit floats. These costs come from different sources and
-generations of chips, so only the orders of magnitude mean anything, but they show why
-the bits a weight takes matter.
+About 682 microjoules to read the layer at 2 bits a weight for one input, against 0.3
+microjoules for its ternary arithmetic and 3.9 for as many ordinary weights in 8-bit
+integers: some 2,300 and 180 times more, and twice that with the higher DRAM figure. All
+these costs come from the same table and the same generation of chips, so they can be
+compared, as the rough estimates the table says they are.
 
 Comparing packings needs no cost at all: at any cost a bit, storing these weights in the
 fewest bits possible would read this much less than storing them at 2 bits a weight:
