@@ -1,3 +1,4 @@
+import sys
 from fractions import Fraction
 
 import pytest
@@ -38,6 +39,16 @@ class TestLeastBits:
     )
     def test_is_exact_for_counts_too_large_to_raise_three_to(self, count: int, bits: int) -> None:
         assert least_bits(count) == bits
+
+    @pytest.mark.xfail(strict=True, raises=ValueError)
+    @pytest.mark.usefixtures("int_digits_limit")
+    def test_is_exact_for_counts_too_long_to_write_out_in_decimal(self) -> None:
+        count = 10**700
+        sys.set_int_max_str_digits(0)
+        expected = least_bits(count)
+        sys.set_int_max_str_digits(640)
+
+        assert least_bits(count) == expected
 
     def test_keeps_trying_with_more_digits_until_it_can_decide(
         self, monkeypatch: pytest.MonkeyPatch
