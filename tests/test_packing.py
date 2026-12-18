@@ -142,6 +142,17 @@ class TestPacking:
     def test_ptq1_0_is_named_for_its_gguf_type(self) -> None:
         assert PTQ1_0.name == "PTQ1_0"
 
+    # Red until morrigan has Q2_0 and PQ2_0: looked up by name, so that their absence
+    # fails the test rather than the import of the whole module.
+    @pytest.mark.xfail(strict=True, raises=KeyError)
+    @pytest.mark.parametrize(("name", "weights", "bits"), [("Q2_0", 64, 144), ("PQ2_0", 128, 272)])
+    def test_two_bit_gguf_types_have_their_published_sizes(
+        self, name: str, weights: int, bits: int
+    ) -> None:
+        packing = vars(morrigan)[name]
+
+        assert (packing.name, packing.weights, packing.bits) == (name, weights, bits)
+
     @pytest.mark.parametrize(("count", "bits"), [(1, 224), (128, 224), (129, 448), (256, 448)])
     def test_ptq1_0_takes_whole_blocks_of_28_bytes(self, count: int, bits: int) -> None:
         assert PTQ1_0.bits_for(count) == bits
