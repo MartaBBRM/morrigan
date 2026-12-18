@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from collections import Counter
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
@@ -26,10 +27,15 @@ _DEEPEST = 3
 # every match leaves only the brackets outside strings. A string runs from a quote over
 # plain characters and escapes; it may be left open, running to the end of the text
 # (json refuses such a header right after), which keeps the time linear. The repeat over
-# escapes is possessive, never keeping a way back for each one, which keeps the memory
-# flat; the other repeats are possessive too, which costs nothing.
-_NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]+')
+# escapes is possessive, never keeping a way back for each one, so no stack of ways back
+# grows with a string; the other repeats are possessive too, which costs nothing. The
+# memory still grows with the number of matches, which re.sub keeps until it joins them:
+# about 300 MB for a header of 50 MB made of nothing but tiny strings.
+_NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
 _STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
+
+# Names longer than this are cut short in messages, so a damaged file cannot make one huge.
+_LONGEST_NAME = 80
 
 # Weights are read this many bytes at a time, so a large tensor never fills the memory.
 _CHUNK = 1 << 24
@@ -56,7 +62,13 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
     the BitNet b1.58 family are published. Other tensors, such as embeddings, norms and
     scales, are not ternary and are left out. Only the bytes of packed tensors are read,
     a piece at a time. Packing pads a tensor whose rows do not come in fours, and such
-    padding would be counted as weights; BitNet b1.58 2B4T needs none.
+    padding would be counted as weights; BitNet b1.58 2B4T needs none. The four weights
+    of a byte come from four different rows in the published models; for counting them,
+    which ones they are does not matter.
+
+    The path must lead to a regular file, which can be read from any place: a pipe is
+    refused with InvalidFileError. A file that cannot be opened at all, such as a
+    folder or one without permission to read, raises the usual OSError.
 
     Example:
         >>> import json, struct, tempfile
@@ -73,6 +85,9 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
 
     """
     with open(path, "rb") as file:  # noqa: PTH123
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            msg = "the path does not lead to a regular file"
+            raise InvalidFileError(msg)
         header = _header(file)
         start = file.tell()
         size = os.fstat(file.fileno()).st_size - start
@@ -83,6 +98,13 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
             for name, tensor in tensors.items()
             if tensor.packed
         }
+
+
+def _shown(name: str) -> str:
+    """Show a tensor's name in a message, cut short if it is long: names come from the file."""
+    if len(name) > _LONGEST_NAME:
+        name = name[:_LONGEST_NAME] + "…"
+    return repr(name)
 
 
 class _Tensor(NamedTuple):
@@ -151,7 +173,7 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     built: dict[str, object] = {}
     for name, value in pairs:
         if name in built:
-            msg = f"the header names {name!r} twice"
+            msg = f"the header names {_shown(name)} twice"
             raise InvalidFileError(msg)
         built[name] = value
     return built
@@ -159,29 +181,38 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _tensor(name: str, entry: object, size: int) -> _Tensor:
     """Check the description of one tensor and return where it lies."""
-    if not isinstance(entry, dict) or not isinstance(entry.get("dtype"), str):
-        msg = f"tensor {name!r} has no dtype"
+    if not isinstance(entry, dict):
+        msg = f"tensor {_shown(name)} is not described by a JSON object"
+        raise InvalidFileError(msg)
+    if "dtype" not in entry:
+        msg = f"tensor {_shown(name)} has no dtype"
+        raise InvalidFileError(msg)
+    if not isinstance(entry["dtype"], str):
+        msg = f"tensor {_shown(name)} has a dtype that is not text"
         raise InvalidFileError(msg)
     offsets = entry.get("data_offsets")
     if not _whole_numbers(offsets) or len(offsets) != 2:  # noqa: PLR2004
-        msg = f"tensor {name!r} has no valid data_offsets"
+        msg = f"tensor {_shown(name)} has no valid data_offsets"
         raise InvalidFileError(msg)
     begin, end = offsets
     if end < begin:
-        msg = f"tensor {name!r} ends at byte {end}, before it begins at byte {begin}"
+        msg = f"tensor {_shown(name)} ends at byte {end}, before it begins at byte {begin}"
         raise InvalidFileError(msg)
     if end > size:
-        msg = f"tensor {name!r} lies at bytes {begin} to {end}, outside the {size} bytes of data"
+        msg = (
+            f"tensor {_shown(name)} lies at bytes {begin} to {end}, "
+            f"outside the {size} bytes of data"
+        )
         raise InvalidFileError(msg)
     shape = entry.get("shape")
     if not _whole_numbers(shape):
-        msg = f"tensor {name!r} has no valid shape"
+        msg = f"tensor {_shown(name)} has no valid shape"
         raise InvalidFileError(msg)
     # Only packed tensors are checked against their bytes: each other dtype has its own
     # size per element, and the format keeps adding dtypes.
     packed = entry["dtype"] == _PACKED
     if packed and not _takes(shape, end - begin):
-        msg = f"tensor {name!r} takes {end - begin} bytes, which does not match its shape"
+        msg = f"tensor {_shown(name)} has a byte count that does not match its shape"
         raise InvalidFileError(msg)
     return _Tensor(packed=packed, place=range(begin, end))
 
@@ -212,14 +243,18 @@ def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:
     by_place = sorted(
         (tensor.place.start, tensor.place.stop, name) for name, tensor in tensors.items()
     )
-    reached, last = 0, None
-    for begin, end, name in by_place:
-        if begin < reached:
-            msg = f"tensor {name!r} begins at byte {begin}, inside tensor {last!r}"
+    if not by_place:
+        _refuse_unused(0, size)
+        return
+    _refuse_unused(0, by_place[0][0])
+    # Sorted by where they begin, a tensor that shares bytes with any later one shares
+    # them with the next one too, so comparing neighbours is enough.
+    for (_, end, first), (begin, _, second) in pairwise(by_place):
+        if begin < end:
+            msg = f"tensor {_shown(second)} begins at byte {begin}, inside tensor {_shown(first)}"
             raise InvalidFileError(msg)
-        _refuse_unused(reached, begin)
-        reached, last = end, name
-    _refuse_unused(reached, size)
+        _refuse_unused(end, begin)
+    _refuse_unused(by_place[-1][1], size)
 
 
 def _refuse_unused(begin: int, end: int) -> None:
@@ -246,7 +281,7 @@ def _count(file: BinaryIO, start: int, place: range, name: str) -> Weights:
     while left:
         piece = file.read(min(left, _CHUNK))
         if not piece:
-            msg = f"the file ended before tensor {name!r} did"
+            msg = f"the file ended before tensor {_shown(name)} did"
             raise InvalidFileError(msg)
         seen.update(piece)
         left -= len(piece)
@@ -254,7 +289,7 @@ def _count(file: BinaryIO, start: int, place: range, name: str) -> Weights:
     for byte, times in seen.items():
         weights = _weights_in_byte(byte)
         if weights is None:
-            msg = f"tensor {name!r} has a byte {byte:#010b} that does not hold four weights"
+            msg = f"tensor {_shown(name)} has a byte {byte:#010b} that does not hold four weights"
             raise NotTernaryError(msg)
         plus += weights.plus * times
         zeros += weights.zeros * times

@@ -31,7 +31,11 @@ def _packed(shape: list[int], begin: int, end: int) -> dict[str, Any]:
 
 
 def _pack(weights: list[int]) -> bytes:
-    """Pack weights four to a byte, as the published models do (shape aside)."""
+    """Pack weights four to a byte, in order.
+
+    The published models put weights of four different rows in one byte, which changes
+    nothing for counting them.
+    """
     codes = [weight + 1 for weight in weights]
     return bytes(
         sum(code << (2 * place) for place, code in enumerate(codes[at : at + 4]))
@@ -81,6 +85,11 @@ class TestCounting:
         path = _write(tmp_path / "model.safetensors", {"empty": _packed(shape, 0, 0)})
 
         assert read_safetensors(path) == {"empty": Weights(plus=0, zeros=0, minus=0)}
+
+    def test_reads_a_file_with_no_tensors(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "model.safetensors", {"__metadata__": {"format": "pt"}})
+
+        assert read_safetensors(path) == {}
 
     def test_takes_the_path_as_text(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"one": _packed([1], 0, 1)}, b"\x55")
@@ -178,13 +187,11 @@ class TestDamagedFiles:
             pytest.param(
                 "U8",
                 "tensor 'layer' is not described by a JSON object",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             ({"shape": [1], "data_offsets": [0, 1]}, "tensor 'layer' has no dtype"),
             pytest.param(
                 {"dtype": 8, "shape": [1], "data_offsets": [0, 1]},
                 "tensor 'layer' has a dtype that is not text",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             ({"dtype": "U8", "data_offsets": [0, 1]}, "tensor 'layer' has no valid shape"),
             (_packed([-1], 0, 1), "tensor 'layer' has no valid shape"),
@@ -215,7 +222,7 @@ class TestDamagedFiles:
             ),
             (
                 _packed([2, 3], 1, 2),
-                "tensor 'layer' takes 1 bytes, which does not match its shape",
+                "tensor 'layer' has a byte count that does not match its shape",
             ),
         ],
     )
@@ -227,20 +234,20 @@ class TestDamagedFiles:
 
         assert str(caught.value) == message
 
-    # A name of any length went into the message whole.
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
-    def test_shortens_a_long_name_in_a_message(self, tmp_path: Path) -> None:
-        name = "x" * 1000
+    @pytest.mark.parametrize(
+        ("name", "shown"),
+        [("x" * 1000, "x" * 80 + "…"), ("y" * 81, "y" * 80 + "…"), ("z" * 80, "z" * 80)],
+        ids=["long", "one too long", "just short enough"],
+    )
+    def test_shortens_a_long_name_in_a_message(self, tmp_path: Path, name: str, shown: str) -> None:
         header = {name: {"dtype": "U8", "shape": "none", "data_offsets": [0, 0]}}
         path = _write(tmp_path / "model.safetensors", header)
 
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == f"tensor {'x' * 80 + '…'!r} has no valid shape"
+        assert str(caught.value) == f"tensor {shown!r} has no valid shape"
 
-    # A pipe cannot be read from a given place, so seeking in it raised OSError.
-    @pytest.mark.xfail(strict=True, raises=OSError)
     def test_refuses_something_that_is_not_a_regular_file(self) -> None:
         reading, writing = os.pipe()
         text = json.dumps({"layer": _packed([1], 0, 1)}).encode()
@@ -469,7 +476,7 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "tensor 'layer' takes 1 bytes, which does not match its shape"
+        assert str(caught.value) == "tensor 'layer' has a byte count that does not match its shape"
 
     def test_refuses_an_empty_tensor_inside_another(self, tmp_path: Path) -> None:
         path = _write(
@@ -492,7 +499,7 @@ class TestLimits:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == "tensor 'layer' takes 1 bytes, which does not match its shape"
+        assert str(caught.value) == "tensor 'layer' has a byte count that does not match its shape"
 
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
