@@ -11,8 +11,6 @@ from hypothesis import strategies as st
 import morrigan._safetensors
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_safetensors
 
-pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
-
 # Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
 _ONE_ZERO_MINUS_ZERO = 0b01_00_01_10
 _FOUR_ZEROS = 0b01_01_01_01
