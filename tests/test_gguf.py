@@ -12,11 +12,6 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
-# Red until GGUF files are checked as these tests ask: a damaged file still read, or
-# refused with another message.
-_NOT_REFUSED_YET = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
-_OTHER_MESSAGE_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
-
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _F32 = 34, 35, 36, 0
@@ -398,7 +393,6 @@ class TestDamagedFiles:
             "the header claims 2 tensors, more than the file can hold"
         )
 
-    @_NOT_REFUSED_YET
     def test_refuses_more_metadata_entries_than_the_file_can_hold(self, tmp_path: Path) -> None:
         # One entry of 14 bytes, the fewest an entry takes, and 13 bytes: 1 too few for two.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("a", _UINT8, b"\x00") + bytes(13)
@@ -428,7 +422,6 @@ class TestDamagedFiles:
             "the header has a name that is not UTF-8 text"
         )
 
-    @_NOT_REFUSED_YET
     @pytest.mark.parametrize(
         ("content", "message"),
         [
@@ -448,7 +441,6 @@ class TestDamagedFiles:
     ) -> None:
         assert _refused(_write(tmp_path / "m.gguf", content)) == message
 
-    @_OTHER_MESSAGE_YET
     def test_refuses_a_huge_name_length_before_reading_it(self, tmp_path: Path) -> None:
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 2**64 - 1) + bytes(8)
 
@@ -456,7 +448,6 @@ class TestDamagedFiles:
             "the header has a key of 18446744073709551615 bytes, more than the 65535 GGUF allows"
         )
 
-    @_NOT_REFUSED_YET
     def test_refuses_an_empty_metadata_key(self, tmp_path: Path) -> None:
         content = _gguf([], entries=[_entry("", _UINT8, b"\x01")])
 
@@ -467,15 +458,9 @@ class TestDamagedFiles:
     @pytest.mark.parametrize(
         "value",
         [
-            pytest.param(
-                struct.pack("<IQ", _ARRAY, 2) + (struct.pack("<IQ", _UINT8, 1) + b"\x01") * 2,
-                marks=_NOT_REFUSED_YET,
-            ),
+            struct.pack("<IQ", _ARRAY, 2) + (struct.pack("<IQ", _UINT8, 1) + b"\x01") * 2,
             # An empty array inside an array, followed by another entry.
-            pytest.param(
-                struct.pack("<IQ", _ARRAY, 1) + struct.pack("<IQ", _UINT8, 0),
-                marks=_NOT_REFUSED_YET,
-            ),
+            struct.pack("<IQ", _ARRAY, 1) + struct.pack("<IQ", _UINT8, 0),
         ],
         ids=["full", "empty"],
     )
@@ -598,7 +583,6 @@ class TestDamagedFiles:
             "tensor 'w' has rows of 1 weight, not whole blocks of 256"
         )
 
-    @_OTHER_MESSAGE_YET
     # A tensor of no dimensions holds one value, too few for I2_S.
     @pytest.mark.parametrize("shape", [[], [1], [6], [7, 1], [2**62 + 1, 3]])
     def test_refuses_i2_s_weights_that_do_not_fill_whole_bytes(
@@ -643,7 +627,6 @@ class TestDamagedFiles:
             "w": Weights(plus=0, zeros=4, minus=0)
         }
 
-    @_NOT_REFUSED_YET
     @pytest.mark.parametrize("kind", [_I2_S, _F32])
     def test_refuses_bytes_before_the_first_tensor(self, tmp_path: Path, kind: int) -> None:
         content = _gguf([_tensor("w", [4], kind, 64)], bytes(64) + _ONE_DATA)
@@ -652,7 +635,6 @@ class TestDamagedFiles:
             "bytes 0 to 64 of the data belong to no tensor"
         )
 
-    @_NOT_REFUSED_YET
     @pytest.mark.parametrize("shape", [[2**63], [4, 2**64 - 1]])
     def test_refuses_a_dimension_larger_than_gguf_allows(
         self, tmp_path: Path, shape: list[int]

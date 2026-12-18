@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from itertools import pairwise
-from typing import TYPE_CHECKING, BinaryIO, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, NamedTuple, NoReturn
 
 from morrigan._errors import InvalidFileError
 from morrigan._files import (
@@ -27,6 +27,12 @@ _VERSION = 3
 # Version 3 written by a big-endian machine: its bytes come the other way round.
 _BIG_ENDIAN_VERSION = 3 << 24
 _MOST_DIMENSIONS = 4
+# GGUF caps a key at 65,535 bytes and a tensor's name at 64; llama.cpp takes one byte less
+# for a name, which it ends with a zero. A dimension is stored in 64 bits, but llama.cpp
+# reads it as a signed number, so one of 2**63 or more cannot come from a working file.
+_LONGEST_KEY = 65_535
+_LONGEST_TENSOR_NAME = 64
+_LARGEST_DIMENSION = 2**63 - 1
 _ALIGNMENT_KEY = "general.alignment"
 _DEFAULT_ALIGNMENT = 32
 
@@ -35,13 +41,12 @@ _FIXED_SIZE = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12:
 _UINT32 = 4
 _TEXT = 8
 _ARRAY = 9
-# The fewest bytes a value of each type takes: a text is at least its length, an array at
-# least the type and the number of its items.
-_SMALLEST = {**_FIXED_SIZE, _TEXT: 8, _ARRAY: 12}
-# The fewest bytes a metadata entry takes (a key's length, a type and a byte of value),
-# and a tensor's description (a name's length, the number of dimensions, a type and an
-# offset).
-_SMALLEST_ENTRY = 8 + 4 + 1
+# The fewest bytes an item of an array takes: a text takes at least its length.
+_SMALLEST_ITEM = {**_FIXED_SIZE, _TEXT: 8}
+# The fewest bytes a metadata entry takes (a key's length, a key of 1 byte, a type and a
+# byte of value), and a tensor's description (a name's length, the number of dimensions,
+# a type and an offset).
+_SMALLEST_ENTRY = 8 + 1 + 4 + 1
 _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 
 # Tensor types, by the number ggml gives them. TQ1_0 and TQ2_0 are llama.cpp's; I2_S is
@@ -155,10 +160,21 @@ class _Header:
             raise InvalidFileError(msg)
         return length
 
-    def name(self) -> str:
-        """Read a text that names a metadata entry or a tensor: UTF-8, as GGUF requires."""
+    def name(self, longest: int, what: str) -> str:
+        """Read a key or a tensor's name: UTF-8, as GGUF requires, of at most `longest` bytes.
+
+        The length is checked before the text is read, so a damaged length cannot fill
+        the memory.
+        """
+        length = self.number(8)
+        if length > longest:
+            msg = (
+                f"the header has {what} of {amount(length, 'byte')},"
+                f" more than the {longest} GGUF allows"
+            )
+            raise InvalidFileError(msg)
         try:
-            return self.take(self.text_length()).decode()
+            return self.take(length).decode()
         except UnicodeDecodeError:
             msg = "the header has a name that is not UTF-8 text"
             raise InvalidFileError(msg) from None
@@ -193,7 +209,11 @@ def _read_metadata(header: _Header, count: int) -> int:
     alignment = _DEFAULT_ALIGNMENT
     keys: set[str] = set()
     for _ in range(count):
-        key = header.name()
+        key = header.name(_LONGEST_KEY, "a key")
+        # llama.cpp refuses an empty key too.
+        if not key:
+            msg = "the header has an empty metadata key"
+            raise InvalidFileError(msg)
         if key in keys:
             msg = f"the header has the metadata key {shown(key)} twice"
             raise InvalidFileError(msg)
@@ -219,39 +239,30 @@ def _alignment(header: _Header, kind: int) -> int:
 
 
 def _skip_value(header: _Header, key: str, kind: int) -> None:
-    """Pass over one metadata value, arrays of arrays included, checking only its form.
+    """Pass over one metadata value, checking only its form.
 
-    Texts among the values are passed over without being decoded: no count depends on
-    them. Arrays are walked with a list of what is left to read, not by recursion, so
-    however deep they nest, the stack does not grow.
+    An array holds numbers or texts. GGUF's description allows arrays of arrays, but
+    llama.cpp refuses them, so no working file has one, and Morrigan refuses them too.
+    Texts are passed over without being decoded: no count depends on them.
     """
-    left = [(kind, 1)]
-    while left:
-        kind, count = left.pop()
-        if kind in _FIXED_SIZE:
-            header.skip(count * _FIXED_SIZE[kind])
-        elif kind == _TEXT:
-            for _ in range(count):
-                header.skip(header.text_length())
-        elif kind == _ARRAY:
-            if count > 1:
-                left.append((_ARRAY, count - 1))
-            inner = header.number(4)
-            length = header.number(8)
-            if inner not in _SMALLEST:
-                _refuse_type(key, inner)
-            if length * _SMALLEST[inner] > header.left:
-                msg = f"metadata {shown(key)} has an array longer than the rest of the file"
-                raise InvalidFileError(msg)
-            left.append((inner, length))
-        else:
-            _refuse_type(key, kind)
-
-
-def _refuse_type(key: str, kind: int) -> None:
-    """Refuse a value of a type GGUF does not define."""
-    msg = f"metadata {shown(key)} has a value of unknown type {kind}"
-    raise InvalidFileError(msg)
+    count = 1
+    if kind == _ARRAY:
+        kind = header.number(4)
+        count = header.number(8)
+        if kind == _ARRAY:
+            msg = f"metadata {shown(key)} is an array of arrays, which GGUF files do not hold"
+            raise InvalidFileError(msg)
+        if kind in _SMALLEST_ITEM and count * _SMALLEST_ITEM[kind] > header.left:
+            msg = f"metadata {shown(key)} has an array longer than the rest of the file"
+            raise InvalidFileError(msg)
+    if kind == _TEXT:
+        for _ in range(count):
+            header.skip(header.text_length())
+    elif kind in _FIXED_SIZE:
+        header.skip(count * _FIXED_SIZE[kind])
+    else:
+        msg = f"metadata {shown(key)} has a value of unknown type {kind}"
+        raise InvalidFileError(msg)
 
 
 class _Tensor(NamedTuple):
@@ -280,7 +291,7 @@ def _read_tensors(header: _Header, count: int) -> list[_Tensor]:
     tensors: list[_Tensor] = []
     names: set[str] = set()
     for _ in range(count):
-        name = header.name()
+        name = header.name(_LONGEST_TENSOR_NAME, "a tensor name")
         if name in names:
             msg = f"the header names tensor {shown(name)} twice"
             raise InvalidFileError(msg)
@@ -301,6 +312,9 @@ def _read_tensors(header: _Header, count: int) -> list[_Tensor]:
 
 def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
     """Check the shape of a tensor against its type."""
+    if any(length > _LARGEST_DIMENSION for length in shape):
+        msg = f"tensor {shown(name)} has a dimension of 2**63 or more"
+        raise InvalidFileError(msg)
     weights = 1
     for length in shape:
         weights *= length
@@ -316,7 +330,7 @@ def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
             )
             raise InvalidFileError(msg)
     if kind == _I2_S and weights % _I2_S_WEIGHTS_PER_BYTE:
-        msg = f"tensor {shown(name)} has {amount(weights, 'weight')}, not a multiple of 4"
+        msg = f"tensor {shown(name)} has a number of weights that is not a multiple of 4"
         raise InvalidFileError(msg)
     return _Tensor(name=name, kind=kind, weights=weights, offset=offset)
 
@@ -329,13 +343,15 @@ def _padded(place: int, alignment: int) -> int:
 def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
     """Check where the tensors lie, as far as the counted ones need.
 
-    GGUF lays the tensors out in the order the header gives them, each at a multiple of
-    the alignment. The bytes a counted tensor takes are known, so the next tensor must
-    begin right after them, padding aside, and they must lie inside the data: otherwise
-    two tensors would share weights, or some bytes would belong to none. The size of
-    other tensors depends on types Morrigan does not read, so after them only the order
-    is checked.
+    GGUF lays the tensors out in the order the header gives them, the first at the start
+    of the data and each at a multiple of the alignment. The bytes a counted tensor takes
+    are known, so the next tensor must begin right after them, padding aside, and they
+    must lie inside the data: otherwise two tensors would share weights, or some bytes
+    would belong to none. The size of other tensors depends on types Morrigan does not
+    read, so after them only the order is checked.
     """
+    if tensors and tensors[0].offset:
+        _refuse_unused(0, tensors[0].offset)
     for tensor in tensors:
         if tensor.offset % alignment:
             msg = (
@@ -362,11 +378,13 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
             )
             raise InvalidFileError(msg)
         if second.offset > _padded(end, alignment):
-            msg = (
-                f"bytes {_padded(end, alignment)} to {second.offset}"
-                " of the data belong to no tensor"
-            )
-            raise InvalidFileError(msg)
+            _refuse_unused(_padded(end, alignment), second.offset)
+
+
+def _refuse_unused(begin: int, end: int) -> NoReturn:
+    """Refuse bytes of the data, from `begin` up to `end`, that belong to no tensor."""
+    msg = f"bytes {begin} to {end} of the data belong to no tensor"
+    raise InvalidFileError(msg)
 
 
 def _count(file: BinaryIO, start: int, tensor: _Tensor) -> Weights:
