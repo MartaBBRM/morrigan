@@ -23,10 +23,11 @@ _HEADER_LIMIT = 100_000_000
 # parser can crash on deep nesting in a thread with a small stack.
 _DEEPEST = 3
 # A JSON string, or a run of characters that are neither brackets nor quotes: removing
-# every match leaves only the brackets outside strings. The string part is possessive,
-# so it never goes back over what it matched, and a string left open runs to the end of
-# the text (json refuses such a header right after). Both keep the scan linear.
-_NOT_A_BRACKET = re.compile(r'"(?:[^"\\]|\\[\s\S])*+"?|[^\[\]{}"]+')
+# every match leaves only the brackets outside strings. A string runs from a quote over
+# plain characters and escapes; it may be left open, running to the end of the text
+# (json refuses such a header right after), which keeps the time linear. Every repeat is
+# possessive, never keeping a way back, which keeps the memory flat.
+_NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]+')
 _STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
 
 # Weights are read this many bytes at a time, so a large tensor never fills the memory.
