@@ -159,19 +159,37 @@ class TestCounting:
         assert read_gguf(path) == {"w": Weights(plus=128, zeros=120, minus=8)}
 
     def test_finds_the_byte_size_of_tq1_0_and_ptq1_0(self, tmp_path: Path) -> None:
-        # 54 bytes a block of 256 weights, 28 a block of 128: each next tensor begins
-        # right after the padding, or the layout would be refused.
+        # 16 blocks of TQ1_0 take 864 bytes and 8 of PTQ1_0 take 224, both multiples of
+        # the alignment: each next tensor begins right after, with no padding that could
+        # hide a size that is off by a few bytes.
+        first = [1, 0, -1, 0] * 1024
+        second = [0, 1, 1, -1] * 256
         tensors = [
-            _tensor("a", [256], _TQ1_0, 0),
-            _tensor("b", [128, 3], _PTQ1_0, 64),
-            _tensor("c", [4], _I2_S, 160),
+            _tensor("a", [4096], _TQ1_0, 0),
+            _tensor("b", [128, 8], _PTQ1_0, 864),
+            _tensor("c", [4], _I2_S, 1088),
         ]
-        data = _tq1_0([0] * 256) + bytes(10) + _ptq1_0([0] * 384) + bytes(12) + _ONE_DATA
+        data = _tq1_0(first) + _ptq1_0(second) + _ONE_DATA
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
 
         assert read_gguf(path) == {
-            "a": Weights(plus=0, zeros=256, minus=0),
-            "b": Weights(plus=0, zeros=384, minus=0),
+            "a": Weights(plus=1024, zeros=2048, minus=1024),
+            "b": Weights(plus=512, zeros=256, minus=256),
+            "c": Weights(plus=0, zeros=4, minus=0),
+        }
+
+    def test_reads_a_small_tensor_of_ik_llama_cpps_old_type_143_in_the_wrong_layout(
+        self, tmp_path: Path
+    ) -> None:
+        # In 2024, ik_llama.cpp gave 143 to IQ1_TN: 256 weights in 54 bytes. Read as PTQ1_0,
+        # 256 weights take 56 bytes, which the padding up to the next tensor still holds,
+        # so the tensor is counted in the wrong layout: here, as 256 weights of 0.
+        tensors = [_tensor("w", [256], _PTQ1_0, 0), _tensor("c", [4], _I2_S, 64)]
+        data = bytes([0x80]) * 54 + bytes(10) + _ONE_DATA
+        path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
+
+        assert read_gguf(path) == {
+            "w": Weights(plus=0, zeros=256, minus=0),
             "c": Weights(plus=0, zeros=4, minus=0),
         }
 
@@ -780,6 +798,15 @@ class TestDamagedFiles:
 
         assert _refused(_write(tmp_path / "m.gguf", content)) == (
             "tensor 'w' has a dimension of 2**63 or more"
+        )
+
+    def test_refuses_a_large_tensor_of_ik_llama_cpps_old_type_143(self, tmp_path: Path) -> None:
+        # 16 blocks of IQ1_TN take 864 bytes; read as PTQ1_0, the same 4096 weights take 896.
+        tensors = [_tensor("w", [4096], _PTQ1_0, 0), _tensor("c", [4], _I2_S, 864)]
+        data = bytes([0x80]) * 864 + _ONE_DATA
+
+        assert _refused(_write(tmp_path / "m.gguf", _gguf(tensors, data))) == (
+            "tensor 'c' begins at byte 864, inside tensor 'w'"
         )
 
     def test_refuses_tensors_out_of_order(self, tmp_path: Path) -> None:
