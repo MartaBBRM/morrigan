@@ -336,8 +336,6 @@ class TestDamagedFiles:
                     b'{"layer": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1], '
                     b'"note": ["\\ud800"]}}'
                 ),
-                # Texts inside lists were not looked at.
-                marks=pytest.mark.xfail(strict=True, raises=pytest.fail.Exception),
             ),
         ],
         ids=["in a name", "in metadata", "in a dtype", "in another field", "in a list"],

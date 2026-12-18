@@ -253,9 +253,11 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     built: dict[str, object] = {}
     for name, value in pairs:
         # Every object passes through here, so here every name and every text is checked.
+        # Lists hold no brackets, so a text in one is one of its items.
         _refuse_lone_surrogates(name)
-        if isinstance(value, str):
-            _refuse_lone_surrogates(value)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str):
+                _refuse_lone_surrogates(item)
         if name in built:
             msg = f"the header names {_shown(name)} twice"
             raise InvalidFileError(msg)
