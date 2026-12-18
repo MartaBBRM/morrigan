@@ -187,7 +187,7 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
   rounded to the nearest one.
 - A damaged or malformed model file is refused with `InvalidFileError`, and a packed
   byte that does not hold four weights with `NotTernaryError`; nothing is counted from
-  a file that is not read whole.
+  a file that is not read whole, as it was when it was opened.
 - It counts; it does not measure. Speed and energy on a real machine depend on the
   hardware, the kernels and the memory, which Morrigan does not model.
 - Operations are counted the simple way: every output starts from zero and each weight
