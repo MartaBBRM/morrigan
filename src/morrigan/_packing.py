@@ -133,6 +133,13 @@ A block of 256 weights: 240 of them five to a byte (48 bytes), the last 16 four 
 byte (4 bytes), and a 16-bit scale shared by the block (2 bytes).
 """
 
+PTQ1_0 = Packing("PTQ1_0", weights=128, bits=224)
+"""The GGUF ternary type PTQ1_0, 1.75 bits a weight.
+
+TQ1_0's packing in blocks of 128 weights: 120 of them five to a byte (24 bytes), the last
+8 four to a byte (2 bytes), and a 16-bit scale shared by the block (2 bytes).
+"""
+
 TQ2_0 = Packing("TQ2_0", weights=256, bits=528)
 """The GGUF ternary type TQ2_0, 2.0625 bits a weight.
 
