@@ -25,8 +25,9 @@ _DEEPEST = 3
 # A JSON string, or a run of characters that are neither brackets nor quotes: removing
 # every match leaves only the brackets outside strings. A string runs from a quote over
 # plain characters and escapes; it may be left open, running to the end of the text
-# (json refuses such a header right after), which keeps the time linear. Every repeat is
-# possessive, never keeping a way back, which keeps the memory flat.
+# (json refuses such a header right after), which keeps the time linear. The repeat over
+# escapes is possessive, never keeping a way back for each one, which keeps the memory
+# flat; the other repeats are possessive too, which costs nothing.
 _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]+')
 _STEPS = {"[": 1, "{": 1, "]": -1, "}": -1}
 
