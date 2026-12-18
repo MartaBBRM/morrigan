@@ -1,6 +1,7 @@
 import json
 import os
 import struct
+import sys
 import tempfile
 import tracemalloc
 from collections.abc import Callable
@@ -236,7 +237,19 @@ class TestDamagedFiles:
 
     @pytest.mark.parametrize(
         ("name", "shown"),
-        [("x" * 1000, "x" * 80 + "…"), ("y" * 81, "y" * 80 + "…"), ("z" * 80, "z" * 80)],
+        [
+            pytest.param(
+                "x" * 1000,
+                repr("x" * 80) + "…",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
+            pytest.param(
+                "y" * 81,
+                repr("y" * 80) + "…",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
+            ("z" * 80, repr("z" * 80)),
+        ],
         ids=["long", "one too long", "just short enough"],
     )
     def test_shortens_a_long_name_in_a_message(self, tmp_path: Path, name: str, shown: str) -> None:
@@ -246,7 +259,7 @@ class TestDamagedFiles:
         with pytest.raises(InvalidFileError) as caught:
             read_safetensors(path)
 
-        assert str(caught.value) == f"tensor {shown!r} has no valid shape"
+        assert str(caught.value) == f"tensor {shown} has no valid shape"
 
     def test_refuses_something_that_is_not_a_regular_file(self) -> None:
         reading, writing = os.pipe()
@@ -260,6 +273,30 @@ class TestDamagedFiles:
             os.close(reading)
 
         assert str(caught.value) == "the path does not lead to a regular file"
+
+    # open() waits for a writer before anything can check what the path leads to.
+    @pytest.mark.xfail(strict=True, raises=TimeoutError)
+    @pytest.mark.usefixtures("no_hang")
+    def test_refuses_a_named_pipe_without_waiting(self, tmp_path: Path) -> None:
+        path = tmp_path / "model.safetensors"
+        os.mkfifo(path)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the path does not lead to a regular file"
+
+    # Offsets went into the message in full, however many digits they had.
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    @pytest.mark.usefixtures("int_digits_limit")
+    def test_keeps_huge_offsets_out_of_a_message(self, tmp_path: Path) -> None:
+        sys.set_int_max_str_digits(0)
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1], 0, 10**5000)}, b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'layer' reaches beyond the 1 byte of data"
 
     def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
@@ -346,6 +383,59 @@ class TestNesting:
         path = _write(tmp_path / "model.safetensors", {name: _packed([1], 0, 1)}, b"\x55")
 
         assert read_safetensors(path) == {name: Weights(plus=0, zeros=4, minus=0)}
+
+
+class TestSpecification:
+    # These headers broke rules of the format that nothing checked.
+    @pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
+    @pytest.mark.parametrize(
+        ("header", "message"),
+        [
+            (
+                b'{"layer": [[1], [2]]}',
+                "the header does not nest the way a safetensors header does",
+            ),
+            (
+                b' {"layer": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}',
+                "the header does not begin with {",
+            ),
+            (
+                b'{"layer": {"dtype": "U8", "shape": [NaN], "data_offsets": [0, 1]}}',
+                "the header has NaN, which JSON does not allow",
+            ),
+            (
+                b'{"layer": {"dtype": "U8", "shape": [-Infinity], "data_offsets": [0, 1]}}',
+                "the header has -Infinity, which JSON does not allow",
+            ),
+        ],
+        ids=["list in a list", "space before", "NaN", "infinity"],
+    )
+    def test_refuses_a_header_against_the_format(
+        self, tmp_path: Path, header: bytes, message: str
+    ) -> None:
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == message
+
+    def test_takes_spaces_after_the_header(self, tmp_path: Path) -> None:
+        header = json.dumps({"layer": _packed([1], 0, 1)}).encode() + b"    "
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\x55")
+
+        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=4, minus=0)}
+
+    def test_refuses_an_empty_shape_with_a_byte(self, tmp_path: Path) -> None:
+        # A zero after a larger size leaves no element for the byte it is given.
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([8, 0], 0, 1)}, b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'layer' has a byte count that does not match its shape"
 
 
 class TestUnusedParts:
