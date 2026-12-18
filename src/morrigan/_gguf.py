@@ -19,9 +19,10 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
+from morrigan._weights import Weights
 
 if TYPE_CHECKING:
-    from morrigan._weights import Weights
+    from collections.abc import Callable
 
 _MAGIC = b"GGUF"
 # Version 2 lays a file out the same way, but the ternary types came after version 3.
@@ -62,11 +63,26 @@ _TQ1_0 = 34
 _TQ2_0 = 35
 _I2_S = 36
 
+
+class _Part(NamedTuple):
+    """A range of places in a block, and how to count the weights in the bytes there."""
+
+    places: range
+    weights_in: Callable[[Counter[int], str], Weights]
+
+
+class _Blocks(NamedTuple):
+    """How a type keeps its weights: in blocks of `size` bytes, each with its own scale."""
+
+    weights: int
+    size: int
+    parts: tuple[_Part, ...]
+
+
 # TQ2_0 keeps 256 weights in a block of 66 bytes: 64 bytes of weights, four to a byte,
 # then the block's scale as a 16-bit float.
-_TQ2_0_WEIGHTS = 256
-_TQ2_0_BLOCK = 66
-_TQ2_0_CODES = range(64)
+_BLOCKS = {_TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_to_a_byte),))}
+
 
 # I2_S keeps a whole tensor four weights to a byte, then 32 bytes that hold its scale, a
 # 32-bit float, and padding. An empty tensor takes no bytes at all, not even those 32.
@@ -276,13 +292,14 @@ class _Tensor(NamedTuple):
     @property
     def counted(self) -> bool:
         """Tell whether the tensor's weights are counted."""
-        return self.kind in {_TQ2_0, _I2_S}
+        return self.kind in _BLOCKS or self.kind == _I2_S
 
     @property
     def size(self) -> int:
         """Tell how many bytes a counted tensor takes."""
-        if self.kind == _TQ2_0:
-            return self.weights // _TQ2_0_WEIGHTS * _TQ2_0_BLOCK
+        if self.kind in _BLOCKS:
+            blocks = _BLOCKS[self.kind]
+            return self.weights // blocks.weights * blocks.size
         return self.weights // _I2_S_WEIGHTS_PER_BYTE + _I2_S_SCALE if self.weights else 0
 
 
@@ -321,12 +338,12 @@ def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
     if kind == _TQ1_0:
         msg = "Morrigan cannot count TQ1_0 tensors yet"
         raise NotImplementedError(msg)
-    if kind == _TQ2_0:
+    if kind in _BLOCKS:
         row = shape[0] if shape else 1
-        if row % _TQ2_0_WEIGHTS:
+        if row % _BLOCKS[kind].weights:
             msg = (
                 f"tensor {shown(name)} has rows of {amount(row, 'weight')},"
-                f" not whole blocks of {_TQ2_0_WEIGHTS}"
+                f" not whole blocks of {_BLOCKS[kind].weights}"
             )
             raise InvalidFileError(msg)
     if kind == _I2_S and weights % _I2_S_WEIGHTS_PER_BYTE:
@@ -381,9 +398,15 @@ def _count(file: BinaryIO, start: int, tensor: _Tensor) -> Weights:
     begin = start + tensor.offset
     if tensor.kind == _I2_S:
         return count_packed(file, begin, tensor.weights // _I2_S_WEIGHTS_PER_BYTE, tensor.name)
-    # TQ2_0: the bytes of weights are tallied block by block, leaving the scales out.
-    seen: Counter[int] = Counter()
-    for piece in pieces(file, begin, tensor.size, tensor.name, _TQ2_0_BLOCK):
-        for place in _TQ2_0_CODES:
-            seen.update(piece[place::_TQ2_0_BLOCK])
-    return four_to_a_byte(seen, tensor.name)
+    # The bytes of each part are tallied block by block, leaving the scales out: each
+    # piece is a whole number of blocks, so a place in a block falls every `size` bytes.
+    blocks = _BLOCKS[tensor.kind]
+    tallies: dict[_Part, Counter[int]] = {part: Counter() for part in blocks.parts}
+    for piece in pieces(file, begin, tensor.size, tensor.name, blocks.size):
+        for part, tallied in tallies.items():
+            for place in part.places:
+                tallied.update(piece[place :: blocks.size])
+    return sum(
+        (part.weights_in(tallied, tensor.name) for part, tallied in tallies.items()),
+        Weights(plus=0, zeros=0, minus=0),
+    )
