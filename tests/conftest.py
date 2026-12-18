@@ -1,3 +1,4 @@
+import decimal
 import sys
 from collections.abc import Iterator
 
@@ -10,3 +11,12 @@ def int_digits_limit() -> Iterator[None]:
     before = sys.get_int_max_str_digits()
     yield
     sys.set_int_max_str_digits(before)
+
+
+@pytest.fixture
+def strict_decimals() -> Iterator[decimal.Context]:
+    """Give a test a decimal context that refuses any rounding, and put the old one back."""
+    with decimal.localcontext() as context:
+        context.prec = 3
+        context.traps[decimal.Inexact] = True
+        yield context
