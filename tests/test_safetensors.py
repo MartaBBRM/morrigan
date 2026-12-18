@@ -252,6 +252,69 @@ def _long_number() -> bytes:
     return b'{"layer": {"dtype": "U8", "shape": [1' + b"0" * 5000 + b"]}}"
 
 
+_ONE_PACKED = {"layer": _packed([1], 0, 1)}
+
+
+class TestNesting:
+    # Python 3.12 and 3.13 parse JSON down to a fixed depth; in a thread with a small
+    # stack the stack runs out first and the whole process crashes.
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_refuses_a_header_deeper_than_safetensors_needs(self, tmp_path: Path) -> None:
+        # Four levels: the header, __metadata__, an object and a list.
+        header = {"__metadata__": {"a": {"b": ["c"]}}, **_ONE_PACKED}
+        path = _write(tmp_path / "model.safetensors", header, b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "the header is nested too deeply to read"
+
+    def test_takes_a_header_as_deep_as_safetensors_needs(self, tmp_path: Path) -> None:
+        # An object of tensors, each an object, whose shape and offsets are lists.
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([1, 1], 0, 1)}, b"\x55")
+
+        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=4, minus=0)}
+
+    def test_does_not_count_brackets_inside_names(self, tmp_path: Path) -> None:
+        name = '[[[{{{"\\'
+        path = _write(tmp_path / "model.safetensors", {name: _packed([1], 0, 1)}, b"\x55")
+
+        assert read_safetensors(path) == {name: Weights(plus=0, zeros=4, minus=0)}
+
+
+class TestUnusedParts:
+    # Parts the count does not use were not checked at all.
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    @pytest.mark.parametrize(
+        ("metadata", "message"),
+        [
+            (["format", "pt"], "the header's __metadata__ is not an object of text"),
+            ({"format": 1}, "the header's __metadata__ is not an object of text"),
+        ],
+        ids=["a list", "a number"],
+    )
+    def test_refuses_metadata_that_is_not_text(
+        self, tmp_path: Path, metadata: Any, message: str
+    ) -> None:
+        header = {"__metadata__": metadata, **_ONE_PACKED}
+        path = _write(tmp_path / "model.safetensors", header, b"\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == message
+
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_refuses_a_tensor_that_is_not_packed_with_a_damaged_shape(self, tmp_path: Path) -> None:
+        header = {"norm": {"dtype": "BF16", "shape": "garbage", "data_offsets": [0, 2]}}
+        path = _write(tmp_path / "model.safetensors", header, bytes(2))
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'norm' has no valid shape"
+
+
 class TestLimits:
     @pytest.mark.parametrize("build", [_deep_list, _deep_object], ids=["list", "object"])
     def test_refuses_a_header_too_deep_to_read(
@@ -379,6 +442,20 @@ class TestLimits:
             read_safetensors(path)
 
         assert str(caught.value) == "tensor 'empty' begins at byte 1, inside tensor 'layer'"
+
+    # math.prod multiplied every dimension to the end, in time that grows with the square
+    # of their number; a header can hold millions.
+    @pytest.mark.xfail(strict=True, raises=TimeoutError)
+    @pytest.mark.usefixtures("no_hang")
+    def test_refuses_a_long_shape_quickly(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors", {"layer": _packed([2] * 1_000_000, 0, 1)}, b"\x55"
+        )
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == "tensor 'layer' takes 1 bytes, which does not match its shape"
 
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_being_read(
