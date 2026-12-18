@@ -158,9 +158,11 @@ Fraction(566231040, 1)
 
 ```
 
-About 671 microjoules for one input, at 2 bits a weight: thousands of times the
-arithmetic above. That comes from another source and another generation of chips, so only
-the order of magnitude means anything, but it is why the bits a weight takes matter.
+About 671 microjoules for one input, at 2 bits a weight: some 9,600 times the arithmetic
+of the ternary layer above, 520 times that of as many ordinary weights in 8-bit integers,
+and still 80 times in 16-bit floats. These costs come from different sources and
+generations of chips, so only the orders of magnitude mean anything, but they show why
+the bits a weight takes matter.
 
 Comparing packings needs no cost at all: at any cost a bit, storing these weights in the
 fewest bits possible would read this much less than storing them at 2 bits a weight:
