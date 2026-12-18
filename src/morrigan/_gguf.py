@@ -61,12 +61,13 @@ _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 # I2_S is 36 in bitnet.cpp's copy of ggml and in ik_llama.cpp's; llama.cpp gave 36 to
 # IQ4_NL_4_4 and has since taken it out of files. Copies of ggml, and llama.cpp itself
 # over time, give numbers from 37 on to different types, so those tensors are left out
-# with the rest. 143 is PTQ1_0 in llama.cpp (5dc06f6), in PrismML's copy, where the type
-# comes from (751851b), and in today's ik_llama.cpp (af9a0650). But from September
-# to October 2024 ik_llama.cpp gave 143 to IQ1_TN (4a5d5e20, dropped in 4b35340f), a
-# ternary type of 256 weights in 54 bytes. Such a tensor is read as PTQ1_0: a large one
-# takes fewer bytes than PTQ1_0 needs and is refused, but a small one can fit in the
-# padding before the next tensor and is then counted in the wrong layout.
+# with the rest. 143 is PTQ1_0 in llama.cpp, in PrismML's copy, where the type comes
+# from, and in ik_llama.cpp, as all three stood on 2026-12-18. But from September to
+# October 2024 ik_llama.cpp gave 143 to IQ1_TN, a ternary type of 256 weights in 54
+# bytes: added in ikawrakow/ik_llama.cpp#44, dropped in ikawrakow/ik_llama.cpp#106.
+# Such a tensor is read as PTQ1_0: a large one takes fewer bytes than PTQ1_0 needs and
+# is refused, but a small one can fit in the padding before the next tensor and is then
+# counted in the wrong layout.
 _TQ1_0 = 34
 _TQ2_0 = 35
 _I2_S = 36
