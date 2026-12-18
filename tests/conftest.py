@@ -24,14 +24,18 @@ def strict_decimals() -> Iterator[decimal.Context]:
 
 @pytest.fixture
 def strict_default_decimals() -> Iterator[None]:
-    """Make the default decimal context refuse rounding and round down, then restore it.
+    """Make the default decimal context as hostile as it can be, then restore it.
 
-    Every new Context takes the fields it is not given from this one.
+    Every new Context takes the fields it is not given from this one: here it refuses any
+    rounding, rounds down, and has the narrowest exponents allowed.
     """
     default = decimal.DefaultContext
     traps, rounding = dict(default.traps), default.rounding
+    emin, emax = default.Emin, default.Emax
     default.traps[decimal.Inexact] = True
     default.rounding = decimal.ROUND_FLOOR
+    default.Emin, default.Emax = 0, 0
     yield
     default.traps.update(traps)
     default.rounding = rounding
+    default.Emin, default.Emax = emin, emax
