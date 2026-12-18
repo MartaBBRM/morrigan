@@ -8,7 +8,15 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 
 from morrigan._errors import InvalidFileError
-from morrigan._files import four_to_a_byte, in_bytes, opened, pieces, shown, tally
+from morrigan._files import (
+    amount,
+    beyond_the_data,
+    count_packed,
+    four_to_a_byte,
+    opened,
+    pieces,
+    shown,
+)
 
 if TYPE_CHECKING:
     from morrigan._weights import Weights
@@ -113,22 +121,27 @@ class _Header:
         self._file = file
         self.left = size
 
-    def take(self, count: int) -> bytes:
-        """Read the next `count` bytes: a few, or a text whose length was checked."""
-        taken = self._file.read(count)
-        if len(taken) < count:
+    def _use(self, count: int) -> None:
+        """Count the next `count` bytes as read, if the file has that many left."""
+        if count > self.left:
             msg = "the file ended inside its header"
             raise InvalidFileError(msg)
         self.left -= count
+
+    def take(self, count: int) -> bytes:
+        """Read the next `count` bytes."""
+        self._use(count)
+        taken = self._file.read(count)
+        # The file can lose bytes after it was measured.
+        if len(taken) < count:
+            msg = "the file ended inside its header"
+            raise InvalidFileError(msg)
         return taken
 
     def skip(self, count: int) -> None:
         """Pass over the next `count` bytes without reading them."""
-        if count > self.left:
-            msg = "the file ended inside its header"
-            raise InvalidFileError(msg)
+        self._use(count)
         self._file.seek(count, os.SEEK_CUR)
-        self.left -= count
 
     def number(self, size: int) -> int:
         """Read an unsigned whole number of `size` bytes, little-endian."""
@@ -298,19 +311,14 @@ def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
         row = shape[0] if shape else 1
         if row % _TQ2_0_WEIGHTS:
             msg = (
-                f"tensor {shown(name)} has rows of {_weights(row)},"
+                f"tensor {shown(name)} has rows of {amount(row, 'weight')},"
                 f" not whole blocks of {_TQ2_0_WEIGHTS}"
             )
             raise InvalidFileError(msg)
     if kind == _I2_S and weights % _I2_S_WEIGHTS_PER_BYTE:
-        msg = f"tensor {shown(name)} has {_weights(weights)}, not a multiple of 4"
+        msg = f"tensor {shown(name)} has {amount(weights, 'weight')}, not a multiple of 4"
         raise InvalidFileError(msg)
     return _Tensor(name=name, kind=kind, weights=weights, offset=offset)
-
-
-def _weights(count: int) -> str:
-    """Write a number of weights for a message: 1 weight, 2 weights."""
-    return "1 weight" if count == 1 else f"{count} weights"
 
 
 def _padded(place: int, alignment: int) -> int:
@@ -336,8 +344,7 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
             )
             raise InvalidFileError(msg)
         if tensor.counted and tensor.offset + tensor.size > size:
-            msg = f"tensor {shown(tensor.name)} reaches beyond the {in_bytes(size)} of data"
-            raise InvalidFileError(msg)
+            raise beyond_the_data(tensor.name, size)
     for first, second in pairwise(tensors):
         if second.offset < first.offset:
             msg = (
@@ -365,12 +372,11 @@ def _check_layout(tensors: list[_Tensor], alignment: int, size: int) -> None:
 def _count(file: BinaryIO, start: int, tensor: _Tensor) -> Weights:
     """Count the weights of one counted tensor, which lies at `start` plus its offset."""
     begin = start + tensor.offset
-    seen: Counter[int] = Counter()
     if tensor.kind == _I2_S:
-        seen = tally(file, begin, tensor.weights // _I2_S_WEIGHTS_PER_BYTE, tensor.name)
-    else:
-        # TQ2_0: the bytes of weights are tallied block by block, leaving the scales out.
-        for piece in pieces(file, begin, tensor.size, tensor.name, _TQ2_0_BLOCK):
-            for place in _TQ2_0_CODES:
-                seen.update(piece[place::_TQ2_0_BLOCK])
+        return count_packed(file, begin, tensor.weights // _I2_S_WEIGHTS_PER_BYTE, tensor.name)
+    # TQ2_0: the bytes of weights are tallied block by block, leaving the scales out.
+    seen: Counter[int] = Counter()
+    for piece in pieces(file, begin, tensor.size, tensor.name, _TQ2_0_BLOCK):
+        for place in _TQ2_0_CODES:
+            seen.update(piece[place::_TQ2_0_BLOCK])
     return four_to_a_byte(seen, tensor.name)

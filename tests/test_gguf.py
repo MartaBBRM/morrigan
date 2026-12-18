@@ -630,6 +630,24 @@ class TestFiles:
 
     @_POSIX_ONLY
     @pytest.mark.usefixtures("no_hang")
+    def test_refuses_a_header_that_shrank_while_being_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))
+        real_fstat = os.fstat
+
+        def longer(descriptor: int) -> os.stat_result:
+            # The size measured when the file was opened, before it lost all but 10 bytes.
+            found = real_fstat(descriptor)
+            path.write_bytes(path.read_bytes()[:10])
+            return found
+
+        monkeypatch.setattr(os, "fstat", longer)
+
+        assert _refused(path) == "the file ended inside its header"
+
+    @_POSIX_ONLY
+    @pytest.mark.usefixtures("no_hang")
     @pytest.mark.parametrize(
         ("tensor", "data"),
         [

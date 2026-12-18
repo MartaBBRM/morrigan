@@ -8,7 +8,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError
-from morrigan._files import four_to_a_byte, in_bytes, opened, shown, tally
+from morrigan._files import amount, beyond_the_data, count_packed, opened, shown
 
 if TYPE_CHECKING:
     import os
@@ -85,9 +85,7 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
-            name: four_to_a_byte(
-                tally(file, start + tensor.place.start, len(tensor.place), name), name
-            )
+            name: count_packed(file, start + tensor.place.start, len(tensor.place), name)
             for name, tensor in tensors.items()
             if tensor.packed
         }
@@ -121,11 +119,14 @@ def _header_text(file: BinaryIO) -> str:
         raise InvalidFileError(msg)
     length = int.from_bytes(length_bytes, "little")
     if length > _HEADER_LIMIT:
-        msg = f"the header claims {in_bytes(length)}, more than safetensors allows"
+        msg = f"the header claims {amount(length, 'byte')}, more than safetensors allows"
         raise InvalidFileError(msg)
     text = file.read(length)
     if len(text) < length:
-        msg = f"the header claims {in_bytes(length)}, but the file ends after {in_bytes(len(text))}"
+        msg = (
+            f"the header claims {amount(length, 'byte')},"
+            f" but the file ends after {amount(len(text), 'byte')}"
+        )
         raise InvalidFileError(msg)
     try:
         # UTF-8, as safetensors requires, is what decode() reads by default.
@@ -236,8 +237,7 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
     begin, end = offsets
     # Offsets past the data stay out of the message: they can have any number of digits.
     if max(begin, end) > size:
-        msg = f"tensor {shown(name)} reaches beyond the {in_bytes(size)} of data"
-        raise InvalidFileError(msg)
+        raise beyond_the_data(name, size)
     if end < begin:
         msg = f"tensor {shown(name)} ends at byte {end}, before it begins at byte {begin}"
         raise InvalidFileError(msg)

@@ -55,9 +55,16 @@ def _without_waiting(path: str, flags: int) -> int:
     return os.open(path, flags | _WITHOUT_WAITING)
 
 
-def in_bytes(count: int) -> str:
-    """Write a number of bytes for a message: 1 byte, 2 bytes."""
-    return "1 byte" if count == 1 else f"{count} bytes"
+def amount(count: int, unit: str) -> str:
+    """Write a number of things for a message: 1 byte, 2 bytes, 1 weight, 2 weights."""
+    return f"1 {unit}" if count == 1 else f"{count} {unit}s"
+
+
+def beyond_the_data(name: str, size: int) -> InvalidFileError:
+    """Make the error for a tensor that reaches past the `size` bytes of data."""
+    return InvalidFileError(
+        f"tensor {shown(name)} reaches beyond the {amount(size, 'byte')} of data"
+    )
 
 
 def shown(name: str) -> str:
@@ -92,6 +99,11 @@ def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:
     for piece in pieces(file, begin, length, name, 1):
         seen.update(piece)
     return seen
+
+
+def count_packed(file: BinaryIO, begin: int, length: int, name: str) -> Weights:
+    """Count the weights in `length` bytes of `file` from `begin`, four to a byte."""
+    return four_to_a_byte(tally(file, begin, length, name), name)
 
 
 def four_to_a_byte(seen: Counter[int], name: str) -> Weights:
