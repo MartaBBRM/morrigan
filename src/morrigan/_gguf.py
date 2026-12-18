@@ -64,8 +64,8 @@ _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 # Copies of ggml, and llama.cpp itself over time, give numbers from 37 on to different
 # types, so only these are counted, and the other meanings of their numbers are known.
 # As llama.cpp, PrismML's copy and ik_llama.cpp stood on 2026-12-18:
-# - 42 is Q2_0 in llama.cpp and PrismML's copy, but TL2 in bitnet.cpp's, a ternary type
-#   whose bytes Morrigan does not read.
+# - 42 is Q2_0 in all three, but TL2 in bitnet.cpp's copy, a ternary type whose bytes
+#   Morrigan does not read.
 # - 142 is PQ2_0 in PrismML's copy and in ik_llama.cpp.
 # - 143 is PTQ1_0 in all three; the type comes from PrismML.
 # In 2024, ik_llama.cpp numbered two ternary types of its own, since dropped
@@ -174,14 +174,17 @@ _I2_S_SCALE = 32
 
 
 def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
-    """Count the ternary weights in every tensor of a GGUF file stored in a ternary type.
+    """Count the ternary weights in every tensor of a GGUF file in a type that can hold them.
 
     Six types are counted. TQ2_0 is llama.cpp's type of 2 bits a weight; TQ1_0 and PTQ1_0,
     also llama.cpp's, pack most weights five to a byte, in base 3, in blocks of 256 and 128
     weights. I2_S is the type bitnet.cpp uses for BitNet b1.58 models, also 2 bits a weight.
     Q2_0, llama.cpp's, and PQ2_0, PrismML's, keep 2 bits a weight in blocks of 64 and 128
     weights; their fourth code stands for 2, so a tensor that uses it is not ternary and
-    raises NotTernaryError. Weights are counted as they are stored: the scales, one for each
+    raises NotTernaryError. The quantizers of llama.cpp and PrismML scale each block by its
+    largest weight and never write that code, so any model they store in these types is
+    counted as ternary, whether or not it was trained to be; the code for 2 can only come
+    from another program. Weights are counted as they are stored: the scales, one for each
     block or one for the whole tensor in I2_S, are not read, and a scale of zero still
     leaves the weights it multiplies counted as stored. bitnet.cpp puts the weights of a
     byte in a different order on different machines; for counting them, which ones they are

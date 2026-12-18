@@ -64,7 +64,7 @@ spend a little more, to be quick to unpack or to store a shared scale. Morrigan 
 the common ones and gives the exact size, the padding of a last, partial block included:
 
 ```python
->>> from morrigan import FIVE_PER_BYTE, FLOAT16, PQ2_0, PTQ1_0, Q2_0, TQ1_0, TQ2_0, TWO_BITS
+>>> from morrigan import FIVE_PER_BYTE, FLOAT16, PTQ1_0, TQ1_0, TQ2_0, TWO_BITS
 >>> layer.bits(FLOAT16) // 8
 33554432
 >>> layer.bits(TWO_BITS) // 8
@@ -91,9 +91,9 @@ the smallest k with 2**k ≥ 3**count.
 | `FIVE_PER_BYTE` | 1.6 | five weights as one base-3 number: 3**5 = 243 fits in 256 |
 | `TQ1_0` | 1.6875 | GGUF type: 256 weights in 54 bytes, a 16-bit scale included |
 | `PTQ1_0` | 1.75 | GGUF type: 128 weights in 28 bytes, a 16-bit scale included |
-| `Q2_0` | 2.25 | GGUF type: a 16-bit scale and 64 weights at 2 bits, 18 bytes |
-| `PQ2_0` | 2.125 | GGUF type: a 16-bit scale and 128 weights at 2 bits, 34 bytes |
 | `TQ2_0` | 2.0625 | GGUF type: 256 weights at 2 bits and a 16-bit scale, 66 bytes |
+| `PQ2_0` | 2.125 | GGUF type: a 16-bit scale and 128 weights at 2 bits, 34 bytes |
+| `Q2_0` | 2.25 | GGUF type: a 16-bit scale and 64 weights at 2 bits, 18 bytes |
 | `INT8`, `FLOAT16`, `FLOAT32` | 8, 16, 32 | one ordinary number a weight |
 
 Describe any other way with `Packing(name, weights=..., bits=...)`: a block of
@@ -192,7 +192,9 @@ from. It counts the tensors of six types that hold ternary weights:
 - TQ2_0, llama.cpp's, and I2_S, bitnet.cpp's, keep each weight in 2 bits.
 - Q2_0, llama.cpp's, and PQ2_0, PrismML's, keep each weight in 2 bits too, in blocks of
   64 and 128 weights. Their fourth code stands for 2: a tensor that uses it is not
-  ternary, and raises `NotTernaryError`.
+  ternary, and raises `NotTernaryError`. The quantizers of llama.cpp and PrismML never
+  write that code, as they scale each block by its largest weight, so any model they
+  store in these types is counted as ternary, whether or not it was trained to be.
 - TQ1_0 and PTQ1_0, llama.cpp's, pack most weights five to a byte, as a number in base
   3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. A byte of five
   weights reads as five digits whatever its value, so none is refused, though llama.cpp
@@ -222,6 +224,7 @@ with the same counts tensor by tensor, and a model unlike BitNet b1.58 2B4T:
 1880096768
 >>> [f"{part / bonsai.count:.1%}" for part in (bonsai.zeros, bonsai.plus, bonsai.minus)]
 ['32.6%', '33.7%', '33.7%']
+>>> from morrigan import PQ2_0, Q2_0
 >>> [bonsai.bits(packing) // 8 for packing in (PTQ1_0, PQ2_0, Q2_0)]
 [411271168, 499400704, 528777216]
 
@@ -243,9 +246,9 @@ GGUF gives each type a number, and programs built on copies of llama.cpp's code,
 llama.cpp itself over time, give some of the numbers above 35 to different types.
 bitnet.cpp's TL1, also ternary, is among them, so it is left out. I2_S is 36 in
 bitnet.cpp and in [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp); llama.cpp
-gave 36 to a type it has since taken out of files. Q2_0 is 42 in llama.cpp and in
-[PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy, PQ2_0 is 142 in PrismML's copy
-and in ik_llama.cpp, and PTQ1_0 is 143 in all three. But bitnet.cpp gives 42 to TL2, and
+gave 36 to a type it has since taken out of files. Q2_0 is 42 and PTQ1_0 is 143 in
+llama.cpp, in [PrismML](https://github.com/PrismML-Eng/llama.cpp)'s copy and in
+ik_llama.cpp, and PQ2_0 is 142 in the last two. But bitnet.cpp gives 42 to TL2, and
 in 2024 ik_llama.cpp gave 42 and then 142 to IQ2_TN, and 143 to IQ1_TN, ternary types it
 has since dropped. Morrigan reads such a tensor as the type its number has here: a large
 one is refused, as it takes a different number of bytes, but a small one can fit in the
@@ -258,8 +261,8 @@ padding before the next tensor and is then counted in the wrong layout.
 - A weight that is not exactly -1, 0 or 1 is refused with `NotTernaryError`, never
   rounded to the nearest one.
 - A damaged or malformed model file is refused with `InvalidFileError`, and a packed
-  byte that does not hold four weights with `NotTernaryError`; nothing is counted from
-  a file that is not read whole, as it was when it was opened.
+  weight of 2 with `NotTernaryError`; nothing is counted from a file that is not read
+  whole, as it was when it was opened.
 - It counts; it does not measure. Speed and energy on a real machine depend on the
   hardware, the kernels and the memory, which Morrigan does not model.
 - Operations are counted the simple way: every output starts from zero and each weight

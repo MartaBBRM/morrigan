@@ -150,7 +150,9 @@ Q2_0 = Packing("Q2_0", weights=64, bits=144)
 """The GGUF type Q2_0, 2.25 bits a weight.
 
 A 16-bit scale, then 64 weights at 2 bits each (16 bytes). Its fourth code stands for 2,
-which ternary weights never use.
+which ternary weights never use. llama.cpp's own quantizer scales each block by its
+largest weight, so it never writes that code: any model it stores in Q2_0 holds only
+-1, 0 and 1, whether or not it was trained to.
 """
 
 PQ2_0 = Packing("PQ2_0", weights=128, bits=272)

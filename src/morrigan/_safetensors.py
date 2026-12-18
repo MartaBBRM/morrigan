@@ -65,9 +65,9 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
 
     A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
     raises NotTernaryError. The path must lead to a regular file, which can be read from
-    any place: a pipe is refused with InvalidFileError. A path that cannot be
-    opened as a file at all, such as a missing one, a folder or one without permission to
-    read, raises the usual OSError.
+    any place: a pipe is refused with InvalidFileError. A path that cannot be opened as a
+    file at all, such as a missing one, a folder or one without permission to read, raises
+    the usual OSError.
 
     Example:
         >>> import json, struct, tempfile
