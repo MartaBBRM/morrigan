@@ -15,6 +15,15 @@ from morrigan._packing import Packing, least_bits
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
 
+def _cost(value: Number, name: str) -> Fraction:
+    """Read a cost the caller gives: an exact number of zero or more, in any unit."""
+    cost = exact(value, name)
+    if cost < 0:
+        msg = f"{name} must cost zero or more, not {cost}"
+        raise InvalidNumberError(msg)
+    return cost
+
+
 @dataclass(frozen=True, slots=True)
 class Operations:
     """What one pass of an input through some weights costs, counted operation by operation.
@@ -51,12 +60,8 @@ class Operations:
             Fraction(43, 1)
 
         """
-        per_add = exact(add, "add")
-        per_multiply = exact(multiply, "multiply")
-        for name, cost in (("add", per_add), ("multiply", per_multiply)):
-            if cost < 0:
-                msg = f"{name} must cost zero or more, not {cost}"
-                raise InvalidNumberError(msg)
+        per_add = _cost(add, "add")
+        per_multiply = _cost(multiply, "multiply")
         return (self.additions + self.subtractions) * per_add + self.multiplications * per_multiply
 
 
@@ -176,11 +181,7 @@ class Weights:
             Fraction(48, 1)
 
         """
-        per_bit = exact(bit, "bit")
-        if per_bit < 0:
-            msg = f"bit must cost zero or more, not {per_bit}"
-            raise InvalidNumberError(msg)
-        return self.bits(packing) * per_bit
+        return self.bits(packing) * _cost(bit, "bit")
 
     @property
     def operations(self) -> Operations:
