@@ -6,7 +6,7 @@ take in each way of storing them, the fewest bits any way can use, and the opera
 one input costs, next to those of as many ordinary weights.
 """
 
-from morrigan._errors import InvalidNumberError, MorriganError, NotTernaryError
+from morrigan._errors import InvalidFileError, InvalidNumberError, MorriganError, NotTernaryError
 from morrigan._packing import (
     FIVE_PER_BYTE,
     FLOAT16,
@@ -18,6 +18,7 @@ from morrigan._packing import (
     Packing,
     least_bits,
 )
+from morrigan._safetensors import read_safetensors
 from morrigan._weights import Operations, Weights
 
 __version__ = "0.1.0.dev0"
@@ -30,6 +31,7 @@ __all__ = [
     "TQ1_0",
     "TQ2_0",
     "TWO_BITS",
+    "InvalidFileError",
     "InvalidNumberError",
     "MorriganError",
     "NotTernaryError",
@@ -38,9 +40,10 @@ __all__ = [
     "Weights",
     "__version__",
     "least_bits",
+    "read_safetensors",
 ]
 
 # Report errors as `morrigan.X` in tracebacks rather than `morrigan._errors.X`.
-for _error in (MorriganError, NotTernaryError, InvalidNumberError):
+for _error in (MorriganError, NotTernaryError, InvalidNumberError, InvalidFileError):
     _error.__module__ = __name__
 del _error

@@ -11,3 +11,7 @@ class NotTernaryError(MorriganError):
 
 class InvalidNumberError(MorriganError):
     """A count, a size or a cost is negative, not finite, or cannot do its job."""
+
+
+class InvalidFileError(MorriganError):
+    """A model file is damaged or is not in the format it should be."""

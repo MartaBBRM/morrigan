@@ -3,9 +3,9 @@ from importlib.metadata import version
 import pytest
 
 import morrigan
-from morrigan import InvalidNumberError, MorriganError, NotTernaryError
+from morrigan import InvalidFileError, InvalidNumberError, MorriganError, NotTernaryError
 
-_ERRORS = [NotTernaryError, InvalidNumberError]
+_ERRORS = [NotTernaryError, InvalidNumberError, InvalidFileError]
 
 
 def test_installed_version_matches_source() -> None:

@@ -1,0 +1,201 @@
+import json
+import struct
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+import morrigan._safetensors
+from morrigan import InvalidFileError, NotTernaryError, Weights, read_safetensors
+
+pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
+
+# Weights 1, 0, -1, 0 in one byte, stored plus one, lowest bits first.
+_ONE_ZERO_MINUS_ZERO = 0b01_00_01_10
+_FOUR_ZEROS = 0b01_01_01_01
+
+
+def _write(path: Path, header: dict[str, Any], data: bytes = b"") -> Path:
+    """Write a safetensors file: the header's length, the header, then the data."""
+    text = json.dumps(header).encode()
+    path.write_bytes(struct.pack("<Q", len(text)) + text + data)
+    return path
+
+
+def _packed(shape: list[int], begin: int, end: int) -> dict[str, Any]:
+    return {"dtype": "U8", "shape": shape, "data_offsets": [begin, end]}
+
+
+def _pack(weights: list[int]) -> bytes:
+    """Pack weights four to a byte, as the published models do (shape aside)."""
+    codes = [weight + 1 for weight in weights]
+    return bytes(
+        sum(code << (2 * place) for place, code in enumerate(codes[at : at + 4]))
+        for at in range(0, len(codes), 4)
+    )
+
+
+class TestCounting:
+    def test_counts_each_packed_tensor(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"first": _packed([1, 2], 0, 2), "second": _packed([1], 2, 3)},
+            bytes([_ONE_ZERO_MINUS_ZERO, _ONE_ZERO_MINUS_ZERO, _FOUR_ZEROS]),
+        )
+
+        assert read_safetensors(path) == {
+            "first": Weights(plus=2, zeros=4, minus=2),
+            "second": Weights(plus=0, zeros=4, minus=0),
+        }
+
+    def test_leaves_out_tensors_that_are_not_packed(self, tmp_path: Path) -> None:
+        path = _write(
+            tmp_path / "model.safetensors",
+            {
+                "__metadata__": {"format": "pt"},
+                "embed.weight": {"dtype": "BF16", "shape": [2], "data_offsets": [0, 4]},
+                "layer.weight": _packed([1], 4, 5),
+                "layer.weight_scale": {"dtype": "BF16", "shape": [1], "data_offsets": [5, 7]},
+            },
+            bytes(4) + bytes([_FOUR_ZEROS]) + bytes(2),
+        )
+
+        assert read_safetensors(path) == {"layer.weight": Weights(plus=0, zeros=4, minus=0)}
+
+    def test_counts_an_empty_tensor_as_no_weights(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "model.safetensors", {"empty": _packed([0, 8], 0, 0)})
+
+        assert read_safetensors(path) == {"empty": Weights(plus=0, zeros=0, minus=0)}
+
+    def test_takes_the_path_as_text(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "model.safetensors", {"one": _packed([1], 0, 1)}, b"\x55")
+
+        assert read_safetensors(str(path)) == {"one": Weights(plus=0, zeros=4, minus=0)}
+
+    def test_reads_a_tensor_a_piece_at_a_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(morrigan._safetensors, "_CHUNK", 2)  # noqa: SLF001
+        data = bytes([_ONE_ZERO_MINUS_ZERO] * 5)
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([5], 0, 5)}, data)
+
+        assert read_safetensors(path) == {"layer": Weights(plus=5, zeros=10, minus=5)}
+
+    def test_refuses_a_byte_that_does_not_hold_four_weights(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "model.safetensors", {"layer": _packed([2], 0, 2)}, b"\x55\x57")
+
+        with pytest.raises(NotTernaryError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == (
+            "tensor 'layer' has a byte 0b01010111 that does not hold four weights"
+        )
+
+
+@given(st.lists(st.sampled_from([-1, 0, 1])).map(lambda weights: weights[: len(weights) // 4 * 4]))
+def test_every_packed_weight_is_counted_once(weights: list[int]) -> None:
+    data = _pack(weights)
+    # tmp_path cannot be shared by the examples of one @given test.
+    with tempfile.TemporaryDirectory() as folder:
+        path = _write(
+            Path(folder) / "model.safetensors", {"layer": _packed([len(data)], 0, len(data))}, data
+        )
+
+        assert read_safetensors(path) == {"layer": Weights.of(weights)}
+
+
+class TestDamagedFiles:
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            (b"", "the file is too short to be safetensors: it has no header length"),
+            (b"\x01\x00\x00", "the file is too short to be safetensors: it has no header length"),
+            (
+                struct.pack("<Q", 100_000_001),
+                "the header claims 100000001 bytes, more than safetensors allows",
+            ),
+            (
+                struct.pack("<Q", 100_000_000),
+                "the header claims 100000000 bytes, but the file ends after 0",
+            ),
+            (
+                struct.pack("<Q", 10) + b"{}",
+                "the header claims 10 bytes, but the file ends after 2",
+            ),
+            (struct.pack("<Q", 3) + b"{x}", "the header is not valid JSON"),
+            (struct.pack("<Q", 2) + b"\xff\xfe", "the header is not valid JSON"),
+            (struct.pack("<Q", 2) + b"[]", "the header is not a JSON object"),
+        ],
+        ids=[
+            "empty",
+            "short",
+            "huge header",
+            "largest header",
+            "cut header",
+            "not JSON",
+            "not text",
+            "not an object",
+        ],
+    )
+    def test_refuses_a_damaged_header(self, tmp_path: Path, content: bytes, message: str) -> None:
+        path = tmp_path / "model.safetensors"
+        path.write_bytes(content)
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == message
+
+    @pytest.mark.parametrize(
+        ("entry", "message"),
+        [
+            ("U8", "tensor 'layer' has no dtype"),
+            ({"shape": [1], "data_offsets": [0, 1]}, "tensor 'layer' has no dtype"),
+            ({"dtype": 8, "shape": [1], "data_offsets": [0, 1]}, "tensor 'layer' has no dtype"),
+            ({"dtype": "U8", "data_offsets": [0, 1]}, "tensor 'layer' has no valid shape"),
+            (_packed([-1], 0, 1), "tensor 'layer' has no valid shape"),
+            (
+                {"dtype": "U8", "shape": [1.0], "data_offsets": [0, 1]},
+                "tensor 'layer' has no valid shape",
+            ),
+            (
+                {"dtype": "U8", "shape": [True], "data_offsets": [0, 1]},
+                "tensor 'layer' has no valid shape",
+            ),
+            ({"dtype": "U8", "shape": [1]}, "tensor 'layer' has no valid data_offsets"),
+            (
+                {"dtype": "U8", "shape": [1], "data_offsets": [0, 1, 2]},
+                "tensor 'layer' has no valid data_offsets",
+            ),
+            (
+                {"dtype": "U8", "shape": [1], "data_offsets": "0-1"},
+                "tensor 'layer' has no valid data_offsets",
+            ),
+            (
+                _packed([1], 1, 0),
+                "tensor 'layer' lies at bytes 1 to 0, outside the 2 bytes of data",
+            ),
+            (
+                _packed([2], 1, 3),
+                "tensor 'layer' lies at bytes 1 to 3, outside the 2 bytes of data",
+            ),
+            (
+                _packed([2, 3], 1, 2),
+                "tensor 'layer' has shape [2, 3], so 6 bytes, but takes 1",
+            ),
+        ],
+    )
+    def test_refuses_a_damaged_tensor(self, tmp_path: Path, entry: Any, message: str) -> None:
+        path = _write(tmp_path / "model.safetensors", {"layer": entry}, b"\x55\x55")
+
+        with pytest.raises(InvalidFileError) as caught:
+            read_safetensors(path)
+
+        assert str(caught.value) == message
+
+    def test_refuses_a_missing_file(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            read_safetensors(tmp_path / "missing.safetensors")
