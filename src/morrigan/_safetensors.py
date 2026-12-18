@@ -6,7 +6,6 @@ import json
 import math
 import os
 from collections import Counter
-from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError, NotTernaryError
@@ -67,7 +66,7 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
             for name, entry in header.items()
             if name != "__metadata__"
         }
-        _refuse_shared_bytes(tensors)
+        _check_layout(tensors, size)
         return {
             name: _count(file, start, tensor.place, name)
             for name, tensor in tensors.items()
@@ -97,14 +96,18 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
         msg = f"the header claims {length} bytes, but the file ends after {len(text)}"
         raise InvalidFileError(msg)
     try:
-        header = json.loads(text, object_pairs_hook=_names_once)
+        # UTF-8, as safetensors requires, is what decode() reads by default.
+        header = json.loads(text.decode(), object_pairs_hook=_names_once)
     except InvalidFileError:
         raise
+    except UnicodeDecodeError:
+        msg = "the header is not UTF-8 text"
+        raise InvalidFileError(msg) from None
     except RecursionError:
         msg = "the header is nested too deeply to read"
         raise InvalidFileError(msg) from None
     except ValueError:
-        # Not JSON, not UTF-8 text, or a number with more digits than Python reads.
+        # Not JSON, or a number with more digits than Python reads.
         msg = "the header cannot be read as JSON"
         raise InvalidFileError(msg) from None
     if not isinstance(header, dict):
@@ -134,7 +137,10 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
         msg = f"tensor {name!r} has no valid data_offsets"
         raise InvalidFileError(msg)
     begin, end = offsets
-    if not begin <= end <= size:
+    if end < begin:
+        msg = f"tensor {name!r} ends at byte {end}, before it begins at byte {begin}"
+        raise InvalidFileError(msg)
+    if end > size:
         msg = f"tensor {name!r} lies at bytes {begin} to {end}, outside the {size} bytes of data"
         raise InvalidFileError(msg)
     packed = entry["dtype"] == _PACKED
@@ -153,19 +159,30 @@ def _check_shape(name: str, shape: object, taken: int) -> None:
         raise InvalidFileError(msg)
 
 
-def _refuse_shared_bytes(tensors: Mapping[str, _Tensor]) -> None:
-    """Refuse two tensors that claim the same bytes: their weights would count twice."""
+def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:
+    """Check that the tensors cover the data exactly, as safetensors requires.
+
+    Two tensors that claim the same bytes would have their weights counted twice, and
+    bytes that belong to no tensor mean the file is damaged or was put together by hand.
+    """
     by_place = sorted(
-        (tensor.place.start, tensor.place.stop, name)
-        for name, tensor in tensors.items()
-        if tensor.place
+        (tensor.place.start, tensor.place.stop, name) for name, tensor in tensors.items()
     )
-    # Sorted by where they begin, a tensor that shares bytes with any later one shares
-    # them with the next one too, so comparing neighbours is enough.
-    for (_, end, first), (begin, _, second) in pairwise(by_place):
-        if begin < end:
-            msg = f"tensors {first!r} and {second!r} claim the same bytes"
+    reached, last = 0, None
+    for begin, end, name in by_place:
+        if begin < reached:
+            msg = f"tensors {last!r} and {name!r} claim the same bytes"
             raise InvalidFileError(msg)
+        _refuse_unused(reached, begin)
+        reached, last = end, name
+    _refuse_unused(reached, size)
+
+
+def _refuse_unused(begin: int, end: int) -> None:
+    """Refuse bytes of the data, from `begin` up to `end`, that belong to no tensor."""
+    if begin < end:
+        msg = f"bytes {begin} to {end} of the data belong to no tensor"
+        raise InvalidFileError(msg)
 
 
 def _whole_numbers(value: object) -> TypeGuard[list[int]]:

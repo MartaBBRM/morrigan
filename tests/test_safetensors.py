@@ -128,13 +128,11 @@ class TestDamagedFiles:
             pytest.param(
                 struct.pack("<Q", 2) + b"\x80\x81",
                 "the header is not UTF-8 text",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             pytest.param(
                 # A byte-order mark and "{}", two bytes each.
                 struct.pack("<Q", 6) + "{}".encode("utf-16"),
                 "the header is not UTF-8 text",
-                marks=pytest.mark.xfail(strict=True, raises=pytest.fail.Exception),
             ),
             (struct.pack("<Q", 2) + b"[]", "the header is not a JSON object"),
         ],
@@ -187,7 +185,6 @@ class TestDamagedFiles:
             pytest.param(
                 _packed([1], 1, 0),
                 "tensor 'layer' ends at byte 0, before it begins at byte 1",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
             ),
             (
                 _packed([2], 1, 3),
@@ -325,7 +322,6 @@ class TestLimits:
         assert str(caught.value) == "the file ended before tensor 'layer' did"
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
 @pytest.mark.parametrize(
     ("header", "data", "message"),
     [
