@@ -12,12 +12,6 @@ from hypothesis import strategies as st
 import morrigan._files
 from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
 
-# Red until TQ1_0 and PTQ1_0 are counted: TQ1_0 raises NotImplementedError, and PTQ1_0 is
-# left out, so its counts are missing and its rows are not checked.
-_TQ1_0_YET = pytest.mark.xfail(strict=True, raises=NotImplementedError)
-_PTQ1_0_YET = pytest.mark.xfail(strict=True, raises=AssertionError)
-_PTQ1_0_ROWS_YET = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
-
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _PTQ1_0, _F32 = 34, 35, 36, 143, 0
@@ -149,7 +143,6 @@ class TestCounting:
 
         assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
 
-    @_TQ1_0_YET
     def test_counts_a_tq1_0_tensor(self, tmp_path: Path) -> None:
         # The weights packed five to a byte, then the 16 packed four to a byte.
         weights = [1] * 100 + [0] * 100 + [-1] * 40 + [-1] * 10 + [1] * 6
@@ -157,7 +150,6 @@ class TestCounting:
 
         assert read_gguf(path) == {"w": Weights(plus=106, zeros=100, minus=50)}
 
-    @_PTQ1_0_YET
     def test_counts_a_ptq1_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
         weights = ([1] * 120 + [-1] * 8) + ([0] * 120 + [1] * 8)
         data = _ptq1_0(weights)
@@ -165,7 +157,6 @@ class TestCounting:
 
         assert read_gguf(path) == {"w": Weights(plus=128, zeros=120, minus=8)}
 
-    @_TQ1_0_YET
     def test_finds_the_byte_size_of_tq1_0_and_ptq1_0(self, tmp_path: Path) -> None:
         # 54 bytes a block of 256 weights, 28 a block of 128: each next tensor begins
         # right after the padding, or the layout would be refused.
@@ -329,7 +320,6 @@ class TestCounting:
             "b": Weights(plus=0, zeros=4, minus=0),
         }
 
-    @_TQ1_0_YET
     def test_reads_tq1_0_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -370,7 +360,6 @@ class TestCounting:
 _WEIGHTS = st.sampled_from([-1, 0, 1])
 
 
-@_TQ1_0_YET
 @given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
 def test_counts_every_tq1_0_weight_once(weights: list[int]) -> None:
     data = _tq1_0(weights)
@@ -381,7 +370,6 @@ def test_counts_every_tq1_0_weight_once(weights: list[int]) -> None:
         assert read_gguf(path) == {"w": Weights.of(weights)}
 
 
-@_PTQ1_0_YET
 @given(st.lists(_WEIGHTS, min_size=128, max_size=512).map(lambda w: w[: len(w) // 128 * 128]))
 def test_counts_every_ptq1_0_weight_once(weights: list[int]) -> None:
     data = _ptq1_0(weights)
@@ -436,7 +424,6 @@ class TestWeights:
             str(caught.value) == "tensor 'w' has a byte 0b01010111 that does not hold four weights"
         )
 
-    @_TQ1_0_YET
     @pytest.mark.parametrize("byte", range(256))
     def test_reads_every_byte_of_tq1_0_as_weights(self, tmp_path: Path, byte: int) -> None:
         # llama.cpp reads digit n of a byte as (byte * 3**n mod 256) * 3 // 256, which is
@@ -456,7 +443,6 @@ class TestWeights:
             )
         }
 
-    @_TQ1_0_YET
     @pytest.mark.parametrize(
         ("byte", "weights"),
         [
@@ -715,12 +701,7 @@ class TestDamagedFiles:
         )
 
     @pytest.mark.parametrize(
-        ("kind", "row", "block"),
-        [
-            pytest.param(_TQ1_0, 128, 256, marks=_TQ1_0_YET),
-            pytest.param(_PTQ1_0, 64, 128, marks=_PTQ1_0_ROWS_YET),
-            pytest.param(_PTQ1_0, 129, 128, marks=_PTQ1_0_ROWS_YET),
-        ],
+        ("kind", "row", "block"), [(_TQ1_0, 128, 256), (_PTQ1_0, 64, 128), (_PTQ1_0, 129, 128)]
     )
     def test_refuses_trit_rows_that_are_not_whole_blocks(
         self, tmp_path: Path, kind: int, row: int, block: int

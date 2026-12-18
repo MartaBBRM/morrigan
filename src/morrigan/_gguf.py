@@ -55,13 +55,16 @@ _SMALLEST_TEXT = 8
 _SMALLEST_ENTRY = 8 + 1 + 4 + 1
 _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 
-# Tensor types, by the number ggml gives them. TQ1_0 and TQ2_0 are llama.cpp's; I2_S is
-# bitnet.cpp's, in its own copy of ggml, and llama.cpp leaves 36 unused. Programs that
-# copy ggml give other numbers their own types, so a number above 36 can mean one type
-# in one program and another in the next: such tensors are left out with the rest.
+# Tensor types, by the number ggml gives them. TQ1_0, TQ2_0 and PTQ1_0 are llama.cpp's;
+# I2_S is bitnet.cpp's, in its own copy of ggml, and llama.cpp leaves 36 unused. Programs
+# that copy ggml give numbers from 37 on their own types, so such a number can mean one
+# type in one program and another in the next, and those tensors are left out with the
+# rest. PTQ1_0 is the exception: llama.cpp gave it 143, far above the numbers the copies
+# in bitnet.cpp and VibeASR.cpp use, which stop at 42 and 39.
 _TQ1_0 = 34
 _TQ2_0 = 35
 _I2_S = 36
+_PTQ1_0 = 143
 
 
 class _Part(NamedTuple):
@@ -79,10 +82,52 @@ class _Blocks(NamedTuple):
     parts: tuple[_Part, ...]
 
 
-# TQ2_0 keeps 256 weights in a block of 66 bytes: 64 bytes of weights, four to a byte,
-# then the block's scale as a 16-bit float.
-_BLOCKS = {_TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_to_a_byte),))}
+def _trits(seen: Counter[int], digits: int) -> Weights:
+    """Count the weights in tallied bytes that each hold `digits` weights in base 3.
 
+    llama.cpp stores the weights, plus one, as the digits of a number below 243, the
+    first one most significant, scaled to a byte. It reads digit n back as
+    (byte * 3**n mod 256) * 3 // 256, which gives a digit for any byte, so no byte is
+    refused. A byte of four weights holds a fifth digit that is no weight, and is left
+    out.
+    """
+    plus = zeros = minus = 0
+    for byte, times in seen.items():
+        weights = Weights.of(((byte * 3**n) % 256 * 3 >> 8) - 1 for n in range(digits))
+        plus += weights.plus * times
+        zeros += weights.zeros * times
+        minus += weights.minus * times
+    return Weights(plus=plus, zeros=zeros, minus=minus)
+
+
+def _five_trits(seen: Counter[int], _name: str) -> Weights:
+    """Count the weights in tallied bytes that each hold five weights in base 3."""
+    return _trits(seen, 5)
+
+
+def _four_trits(seen: Counter[int], _name: str) -> Weights:
+    """Count the weights in tallied bytes that each hold four weights in base 3."""
+    return _trits(seen, 4)
+
+
+# Each block ends with its scale, a 16-bit float. TQ2_0 keeps 256 weights in 66 bytes: 64
+# bytes of weights, four to a byte. TQ1_0 keeps 256 weights in 54 bytes: 48 bytes of five
+# weights, then 4 of four. PTQ1_0 keeps 128 weights in 28 bytes: 24 bytes of five, then 2
+# of four. The weights of a byte are spread over its part of the block, which changes no
+# count.
+_BLOCKS = {
+    _TQ2_0: _Blocks(weights=256, size=66, parts=(_Part(range(64), four_to_a_byte),)),
+    _TQ1_0: _Blocks(
+        weights=256,
+        size=54,
+        parts=(_Part(range(48), _five_trits), _Part(range(48, 52), _four_trits)),
+    ),
+    _PTQ1_0: _Blocks(
+        weights=128,
+        size=28,
+        parts=(_Part(range(24), _five_trits), _Part(range(24, 26), _four_trits)),
+    ),
+}
 
 # I2_S keeps a whole tensor four weights to a byte, then 32 bytes that hold its scale, a
 # 32-bit float, and padding. An empty tensor takes no bytes at all, not even those 32.
@@ -91,17 +136,18 @@ _I2_S_SCALE = 32
 
 
 def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
-    """Count the ternary weights in every TQ2_0 and I2_S tensor of a GGUF file.
+    """Count the ternary weights in every tensor of a GGUF file stored in a ternary type.
 
-    TQ2_0 is llama.cpp's type for ternary weights, 2 bits each; I2_S is the type
-    bitnet.cpp uses for BitNet b1.58 models, also 2 bits a weight. Weights are counted as
-    they are stored: the scales, one for each block of 256 weights in TQ2_0 and one for
-    the whole tensor in I2_S, are not read, and a scale of zero still leaves the weights
-    it multiplies counted as stored. bitnet.cpp puts the weights of a byte in a different
-    order on different machines; for counting them, which ones they are does not matter.
-    Other tensors, such as embeddings and norms, are left out, and so are types that
-    other programs number differently, among them bitnet.cpp's TL1 and TL2. A TQ1_0
-    tensor, llama.cpp's other ternary type, raises NotImplementedError for now.
+    Four types are counted. TQ2_0 is llama.cpp's type of 2 bits a weight; TQ1_0 and
+    PTQ1_0, also llama.cpp's, pack most weights five to a byte, in base 3, in blocks of
+    256 and 128 weights. I2_S is the type bitnet.cpp uses for BitNet b1.58 models, also
+    2 bits a weight. Weights are counted as they are stored: the scales, one for each
+    block or one for the whole tensor in I2_S, are not read, and a scale of zero still
+    leaves the weights it multiplies counted as stored. bitnet.cpp puts the weights of a
+    byte in a different order on different machines; for counting them, which ones they
+    are does not matter. Other tensors, such as embeddings and norms, are left out, and
+    so are types that other programs number differently, among them bitnet.cpp's TL1
+    and TL2.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
     InvalidFileError, and a byte that does not hold four weights raises NotTernaryError.
@@ -335,9 +381,6 @@ def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
     weights = 1
     for length in shape:
         weights *= length
-    if kind == _TQ1_0:
-        msg = "Morrigan cannot count TQ1_0 tensors yet"
-        raise NotImplementedError(msg)
     if kind in _BLOCKS:
         row = shape[0] if shape else 1
         if row % _BLOCKS[kind].weights:
