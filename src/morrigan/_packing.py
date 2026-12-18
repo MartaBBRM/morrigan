@@ -52,7 +52,10 @@ def least_bits(count: SupportsIndex) -> int:
     # billions of digits for a large model. Bounds of log2(3) give the whole part of
     # weights * log2(3) exactly whenever both bounds agree on it. log2(3) is irrational,
     # so more digits always settle it in the end.
-    digits = len(str(weights)) + _SPARE_DIGITS
+    # Decimal digits of the count, from its bits: writing it out could exceed Python's
+    # limit on int-to-str conversion. 30103 / 100000 is just above log10(2), so this
+    # never counts too few.
+    digits = weights.bit_length() * 30103 // 100000 + 1 + _SPARE_DIGITS
     while True:
         low, high = _log2_3_between(digits)
         whole_part = math.floor(weights * low)
