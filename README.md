@@ -182,10 +182,14 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 ## GGUF files
 
 `read_gguf` does the same for a GGUF file, the format llama.cpp and bitnet.cpp run models
-from. It counts the tensors of two types that keep each weight in 2 bits: TQ2_0,
-llama.cpp's, and I2_S, bitnet.cpp's. The scales stored next to the weights are left out,
-along with every other tensor. TQ1_0, which packs most of its weights five to a byte,
-cannot be counted yet: it raises `NotImplementedError`.
+from. It counts the tensors of four ternary types:
+
+- TQ2_0, llama.cpp's, and I2_S, bitnet.cpp's, keep each weight in 2 bits.
+- TQ1_0 and PTQ1_0, llama.cpp's, pack most weights five to a byte, as a number in base
+  3: in blocks of 256 weights in 54 bytes, and of 128 weights in 28 bytes. Any byte reads
+  as five digits, so none is refused, though only 243 of the 256 come out of llama.cpp.
+
+The scales stored next to the weights are left out, along with every other tensor.
 
 ```py
 from morrigan import read_gguf
@@ -200,7 +204,8 @@ as in the safetensors file, tensor by tensor.
 
 GGUF gives each type a number, and programs built on copies of llama.cpp's code use some
 of the numbers above 35 for different types. bitnet.cpp's TL1 and TL2, also ternary, are
-among them, so they are left out. I2_S is 36, a number llama.cpp leaves unused.
+among them, so they are left out. I2_S is 36, a number llama.cpp leaves unused, and
+PTQ1_0 is 143, far above the numbers those copies use.
 
 ## What Morrigan promises, and what it does not
 
