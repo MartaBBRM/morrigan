@@ -25,7 +25,8 @@ _HEADER_LIMIT = 100_000_000
 # other way is refused before it is parsed, since Python's parser can crash on deep
 # nesting in a thread with a small stack, and takes far more memory than the text for
 # long lists of lists. Reading stays a little stricter than the format in places that
-# do not change any count: for instance, null __metadata__ is refused.
+# do not change any count: for instance, null __metadata__ is refused. It is a little
+# more lenient in one: -0 is read as 0 in a shape or an offset.
 _BRACKETS_OF_A_HEADER = re.compile(r"\{(?:\{(?:\[\])*+\})*+\}")
 # A JSON string, or a run of characters that are neither brackets nor quotes: removing
 # every match leaves only the brackets outside strings. A string runs from a quote over
@@ -40,6 +41,9 @@ _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
 # Opening with this flag does not wait for a writer to come to a named pipe. Windows has
 # no such flag, and its named pipes do not live among the files.
 _WITHOUT_WAITING = getattr(os, "O_NONBLOCK", 0)
+
+# 2**64 - 1, the largest offset or size the format can hold, has 20 digits.
+_MOST_DIGITS = 20
 
 # Names longer than this are cut short in messages, so a damaged file cannot make one huge.
 _LONGEST_NAME = 80
@@ -73,9 +77,11 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
     of a byte come from four different rows in the published models; for counting them,
     which ones they are does not matter.
 
-    The path must lead to a regular file, which can be read from any place: a pipe or a
-    folder is refused with InvalidFileError. A path that cannot be opened at all, such as
-    a missing file or one without permission to read, raises the usual OSError.
+    A damaged or malformed file raises InvalidFileError, and a byte that does not hold
+    four weights raises NotTernaryError. The path must lead to a regular file, which can
+    be read from any place: a pipe is refused with InvalidFileError. A path that cannot be
+    opened as a file at all, such as a missing one, a folder or one without permission to
+    read, raises the usual OSError.
 
     Example:
         >>> import json, struct, tempfile
@@ -91,11 +97,18 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> import os; os.remove(file.name)
 
     """
-    with _open_regular(path) as file:
+    # open() keeps the file binary on every system; the opener only adds the flag.
+    with open(path, "rb", opener=_without_waiting) as file:
         opened = os.fstat(file.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            msg = "the path does not lead to a regular file"
+            raise InvalidFileError(msg)
         header = _header(file)
         start = file.tell()
         size = opened.st_size - start
+        if size < 0:
+            msg = "the file is shorter than its header"
+            raise InvalidFileError(msg)
         tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
@@ -105,19 +118,14 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         }
 
 
-def _open_regular(path: str | os.PathLike[str]) -> BinaryIO:
-    """Open a regular file for reading; refuse anything else, such as a pipe or a folder.
+def _without_waiting(path: str, flags: int) -> int:
+    """Open a file without waiting, so a named pipe with no writer is not waited on.
 
-    Opening without blocking means a named pipe with no writer is refused at once rather
-    than waited on, and checking what was opened, not what the path named a moment
-    before, leaves no gap in which the path could be swapped.
+    What was opened is checked afterwards, not what the path named a moment before, so
+    there is no gap in which the path could be swapped for a pipe. That gap cannot be
+    tested reliably, as it needs another process to win a race.
     """
-    descriptor = os.open(path, os.O_RDONLY | _WITHOUT_WAITING)
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-        os.close(descriptor)
-        msg = "the path does not lead to a regular file"
-        raise InvalidFileError(msg)
-    return os.fdopen(descriptor, "rb")
+    return os.open(path, flags | _WITHOUT_WAITING)
 
 
 def _bytes(count: int) -> str:
@@ -149,6 +157,8 @@ def _header(file: BinaryIO) -> Mapping[str, object]:
     ):
         msg = "the header's __metadata__ is not an object of text"
         raise InvalidFileError(msg)
+    for value in metadata.values():
+        _refuse_lone_surrogates(value)
     return header
 
 
@@ -186,7 +196,10 @@ def _parse(text: str) -> dict[str, object]:
     try:
         # Beginning with { and nesting like a header, it can only be an object.
         header: dict[str, object] = json.loads(
-            text, object_pairs_hook=_names_once, parse_constant=_refuse_constant
+            text,
+            object_pairs_hook=_names_once,
+            parse_constant=_refuse_constant,
+            parse_int=_whole_number,
         )
     except InvalidFileError:
         # Raised by the hooks: InvalidFileError is a ValueError too, and the next clause
@@ -209,16 +222,38 @@ def _nests_like_a_header(text: str) -> bool:
     return _BRACKETS_OF_A_HEADER.fullmatch(brackets) is not None
 
 
+def _whole_number(digits: str) -> int:
+    """Read a whole number of at most 20 digits: offsets and sizes fit in 64 bits.
+
+    A longer one is refused before Python reads it, which could take hours for millions
+    of digits once the caller has lifted Python's own limit on them.
+    """
+    if len(digits.lstrip("-")) > _MOST_DIGITS:
+        msg = f"the header has a number of more than {_MOST_DIGITS} digits"
+        raise InvalidFileError(msg)
+    return int(digits)
+
+
 def _refuse_constant(constant: str) -> object:
     """Refuse NaN and Infinity, which Python reads as numbers but JSON does not allow."""
     msg = f"the header has {constant}, which JSON does not allow"
     raise InvalidFileError(msg)
 
 
+def _refuse_lone_surrogates(text: str) -> None:
+    """Refuse text that cannot be written as UTF-8, as JSON lets an escape make it."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        msg = "the header has text with a lone surrogate"
+        raise InvalidFileError(msg) from None
+
+
 def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Build a JSON object, refusing a name given twice: the last would hide the first."""
     built: dict[str, object] = {}
     for name, value in pairs:
+        _refuse_lone_surrogates(name)
         if name in built:
             msg = f"the header names {_shown(name)} twice"
             raise InvalidFileError(msg)
