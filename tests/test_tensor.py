@@ -50,7 +50,8 @@ class TestTensor:
     @pytest.mark.parametrize(
         ("weights", "outputs", "sums"),
         [
-            (_TWELVE, 3, 1),
+            (_TWELVE, 3, 2),
+            (Weights(plus=1, zeros=11, minus=0), 3, 1),
             (_TWELVE, 3, 5),
             (_TWELVE, 1, 12),
             (_ZEROS, 3, 0),
@@ -63,6 +64,28 @@ class TestTensor:
         self, weights: Weights, outputs: int, sums: int
     ) -> None:
         assert Tensor(weights, outputs=outputs, scaled_sums=sums).scaled_sums == sums
+
+
+@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
+class TestOneScaleForTheTensor:
+    # 4096 outputs of 4096 weights, 10 million of them other than zero, as in the README.
+    _LAYER = Weights(plus=5_000_000, zeros=6_777_216, minus=5_000_000)
+
+    def test_refuses_one_scaled_sum_for_one_scale(self) -> None:
+        with pytest.raises(InvalidNumberError) as caught:
+            Tensor(self._LAYER, outputs=4096, scaled_sums=1)
+
+        assert str(caught.value) == (
+            "weights other than zero, 10000000 in rows of 4096,"
+            " need at least 2442 scaled sums, not 1"
+        )
+
+    def test_takes_as_few_scaled_sums_as_rows_can_hold_the_weights(self) -> None:
+        # 2441 rows of 4096 hold 9,998,336 weights, short of 10 million.
+        with pytest.raises(InvalidNumberError):
+            Tensor(self._LAYER, outputs=4096, scaled_sums=2441)
+
+        assert Tensor(self._LAYER, outputs=4096, scaled_sums=2442).scaled_sums == 2442
 
 
 class TestScaleOperations:
@@ -101,10 +124,42 @@ class TestRefusals:
             (_TWELVE, 3, 13, "12 weights cannot make 13 scaled sums"),
             (Weights(plus=1, zeros=0, minus=0), 1, 2, "1 weight cannot make 2 scaled sums"),
             (_NONE, 5, 1, "0 weights cannot make 1 scaled sum"),
-            (_TWELVE, 3, 0, "weights other than zero need a scaled sum"),
-            (Weights(plus=0, zeros=11, minus=1), 1, 0, "weights other than zero need a scaled sum"),
-            (Weights(plus=2, zeros=0, minus=2), 1, 0, "weights other than zero need a scaled sum"),
-            (Weights(plus=1, zeros=11, minus=0), 1, 0, "weights other than zero need a scaled sum"),
+            pytest.param(
+                _TWELVE,
+                3,
+                0,
+                "weights other than zero, 7 in rows of 4, need at least 2 scaled sums, not 0",
+                marks=pytest.mark.xfail(
+                    strict=True, raises=(AssertionError, pytest.fail.Exception)
+                ),
+            ),
+            pytest.param(
+                _TWELVE,
+                3,
+                1,
+                "weights other than zero, 7 in rows of 4, need at least 2 scaled sums, not 1",
+                marks=pytest.mark.xfail(
+                    strict=True, raises=(AssertionError, pytest.fail.Exception)
+                ),
+            ),
+            pytest.param(
+                _TWELVE,
+                1,
+                0,
+                "weights other than zero, 7 in rows of 12, need at least 1 scaled sum, not 0",
+                marks=pytest.mark.xfail(
+                    strict=True, raises=(AssertionError, pytest.fail.Exception)
+                ),
+            ),
+            pytest.param(
+                Weights(plus=2, zeros=0, minus=2),
+                4,
+                3,
+                "weights other than zero, 4 in rows of 1, need at least 4 scaled sums, not 3",
+                marks=pytest.mark.xfail(
+                    strict=True, raises=(AssertionError, pytest.fail.Exception)
+                ),
+            ),
         ],
     )
     def test_refuses_a_shape_that_does_not_fit_the_weights(
@@ -144,7 +199,10 @@ def test_each_scaled_sum_costs_one_multiplication_and_one_addition_and_no_more_t
     zeros = data.draw(st.integers(min_value=0, max_value=count - 1))
     plus = data.draw(st.integers(min_value=0, max_value=count - zeros))
     weights = Weights(plus=plus, zeros=zeros, minus=count - zeros - plus)
-    sums = data.draw(st.integers(min_value=1, max_value=count))
+    # A scaled sum lies in one row: the weights other than zero need as many as the
+    # fewest rows that hold them.
+    fewest = -(-(count - zeros) // row)
+    sums = data.draw(st.integers(min_value=fewest, max_value=count))
 
     operations = Tensor(weights, outputs=outputs, scaled_sums=sums).scale_operations()
 
