@@ -136,6 +136,26 @@ That is 8.4 microjoules, some 120 times the ternary layer, but most of that gap 
 from the number format, 16-bit floats against 8-bit integers, not from the weights being
 ternary. Compare in the same format to see what ternary weights alone save.
 
+Ternary weights are really -1, 0 or 1 times a scale, and each sum has to be multiplied by
+its scale at the end. `scaled_operations` counts that too, given how many outputs the
+layer has and how many scales each output's row is split into: one multiplication and
+one addition for each. With one scale for the whole layer, as in BitNet b1.58, that adds
+a multiplication for each of its 4096 outputs; with one scale for every 128 weights of a
+row, as in PTQ1_0, 32 for each:
+
+```python
+>>> layer.scaled_operations(outputs=4096, scales=1).energy(**int8)
+Fraction(8789424, 125)
+>>> layer.scaled_operations(outputs=4096, scales=32).energy(**int8)
+Fraction(10011568, 125)
+
+```
+
+The multiplications are few, 0.02% and 0.78% of the weights, but each costs ten times an
+addition here: the first adds under half a percent to the ternary layer's 70 nanojoules,
+the second 14%, about 80 nanojoules in all, still some 16 times less than ordinary
+weights.
+
 These are estimates of the arithmetic alone. Moving the weights from memory often costs
 more than computing with them: that is the next section.
 
@@ -307,8 +327,8 @@ padding before the next tensor and is then counted in the wrong layout.
   model. Reading weights from memory is counted as one read of every weight, at a cost a
   bit that you give.
 - Operations are counted the simple way: every output starts from zero and each weight
-  adds its share. Scaling the outputs afterwards, and kernels that reuse partial sums
-  through lookup tables, are not counted.
+  adds its share, and with `scaled_operations`, each scaled sum adds its share too.
+  Kernels that reuse partial sums through lookup tables are not counted.
 
 ## Why base 3 never fits bits exactly
 
