@@ -143,7 +143,6 @@ class _TextRatio:
         return self.ratio
 
 
-@pytest.mark.xfail(strict=True, raises=InvalidNumberError)
 def test_reads_a_ratio_after_an_index_refused_with_a_value_error() -> None:
     with pytest.raises(NotTernaryError) as caught:
         Weights.of([_RefusedIndex()])
@@ -151,7 +150,6 @@ def test_reads_a_ratio_after_an_index_refused_with_a_value_error() -> None:
     assert str(caught.value).endswith(", not -1, 0 or 1")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 @pytest.mark.parametrize("ratio", [("1", "2"), (1, "2"), ("1", 2)])
 def test_refuses_a_ratio_that_is_not_of_whole_numbers(ratio: tuple[object, object]) -> None:
     with pytest.raises(TypeError) as caught:

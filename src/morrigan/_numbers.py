@@ -74,14 +74,18 @@ def exact(value: Number, name: str) -> Fraction:
             return standard
         if isinstance(value, SupportsIndex):
             # Some objects have __index__ but refuse it, such as a NumPy array of several
-            # numbers: they are not one whole number.
-            with suppress(TypeError):
+            # numbers: they are not one whole number, and may still give a ratio.
+            with suppress(TypeError, ValueError):
                 return Fraction(operator.index(value))
         # Looked up on the object itself, not through isinstance, which would believe
         # an object that only says its class has the method.
         as_integer_ratio = getattr(value, "as_integer_ratio", None)
         if callable(as_integer_ratio):
-            return Fraction(*as_integer_ratio())
+            numerator, denominator = as_integer_ratio()
+            if not (is_really(numerator, int) and is_really(denominator, int)):
+                msg = f"{name} must be a number, not {type(value).__name__}"
+                raise TypeError(msg)
+            return Fraction(numerator, denominator)
     except (ValueError, OverflowError, ZeroDivisionError):
         # A ratio with a denominator of zero is no finite number either.
         msg = f"{name} must be a finite number, not {written(value)}"
