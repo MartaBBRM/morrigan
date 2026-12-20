@@ -63,11 +63,9 @@ def exact(value: Number, name: str) -> Fraction:
     if isinstance(value, bool):
         msg = f"{name} must be a number, not a bool"
         raise TypeError(msg)
-    if is_really(value, Decimal) and Decimal.is_finite(value):
-        _, digits, exponent = Decimal.as_tuple(value)
-        if len(digits) + abs(int(exponent)) > _MOST_DECIMAL_DIGITS:
-            msg = f"{name} is {written(value)}, which takes too many digits to read exactly"
-            raise InvalidNumberError(msg)
+    if _too_many_digits(value):
+        msg = f"{name} is {written(value)}, which takes too many digits to read exactly"
+        raise InvalidNumberError(msg)
     try:
         standard = _standard(value)
         if standard is not None:
@@ -81,17 +79,55 @@ def exact(value: Number, name: str) -> Fraction:
         # an object that only says its class has the method.
         as_integer_ratio = getattr(value, "as_integer_ratio", None)
         if callable(as_integer_ratio):
-            numerator, denominator = as_integer_ratio()
-            if not (is_really(numerator, int) and is_really(denominator, int)):
+            ratio = as_integer_ratio()
+            if not _whole_ratio(ratio):
                 msg = f"{name} must be a number, not {type(value).__name__}"
                 raise TypeError(msg)
-            return Fraction(numerator, denominator)
+            return Fraction(*ratio)
     except (ValueError, OverflowError, ZeroDivisionError):
         # A ratio with a denominator of zero is no finite number either.
         msg = f"{name} must be a finite number, not {written(value)}"
         raise InvalidNumberError(msg) from None
     msg = f"{name} must be a number, not {type(value).__name__}"
     raise TypeError(msg)
+
+
+def _too_many_digits(value: object) -> bool:
+    """Tell whether a Decimal takes more digits than may be read, its own and its exponent's.
+
+    isinstance is enough here, as this only refuses more: it lets in a proxy of a Decimal,
+    which is read through its own methods, while a real Decimal or a subclass is read
+    through Decimal's. Trailing zeros are moved into the exponent first, so that equal
+    values, as 1E-5 and 1.000E-5, take the same digits.
+    """
+    if not isinstance(value, Decimal):
+        return False
+    try:
+        if is_really(value, Decimal):
+            finite = Decimal.is_finite(value)
+            _, digits, exponent = Decimal.as_tuple(value)
+        else:
+            finite = value.is_finite()
+            _, digits, exponent = value.as_tuple()
+    except (AttributeError, TypeError, ValueError):
+        # Not a Decimal after all, whatever it says: read, or refused, as any other.
+        return False
+    if not finite:
+        return False
+    significant = len(digits)
+    while significant and not digits[significant - 1]:
+        significant -= 1
+    shift = len(digits) - significant
+    return significant + abs(int(exponent) + shift) > _MOST_DECIMAL_DIGITS if significant else False
+
+
+def _whole_ratio(ratio: object) -> bool:
+    """Tell whether `ratio` is a pair of whole numbers, neither of them a bool."""
+    return (
+        is_really(ratio, tuple)
+        and len(ratio) == 2  # noqa: PLR2004
+        and all(is_really(part, int) and not is_really(part, bool) for part in ratio)
+    )
 
 
 def _standard(value: object) -> Fraction | None:

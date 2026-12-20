@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from morrigan import InvalidNumberError, MorriganError, NotTernaryError, Operations, Weights
+from morrigan import InvalidNumberError, NotTernaryError, Operations, Weights
 
 
 class _Proxy:
@@ -152,20 +152,7 @@ def test_reads_a_ratio_after_an_index_refused_with_a_value_error() -> None:
 
 @pytest.mark.parametrize(
     "ratio",
-    [
-        ("1", "2"),
-        (1, "2"),
-        ("1", 2),
-        *(
-            pytest.param(
-                ratio,
-                marks=pytest.mark.xfail(
-                    strict=True, raises=(MorriganError, AssertionError, pytest.fail.Exception)
-                ),
-            )
-            for ratio in [(1, 2, 3), None, (True, 2), (1, True), [1, 2]]
-        ),
-    ],
+    [("1", "2"), (1, "2"), ("1", 2), (1, 2, 3), None, (True, 2), (1, True), [1, 2]],
     ids=[
         "texts",
         "a text below",
@@ -186,18 +173,9 @@ def test_refuses_a_ratio_that_is_not_of_whole_numbers(ratio: tuple[object, objec
 
 @pytest.mark.parametrize(
     ("written", "same"),
-    [
-        pytest.param(
-            "1E-99999",
-            "1.000E-99999",
-            marks=pytest.mark.xfail(strict=True, raises=(InvalidNumberError,)),
-        ),
-        ("1E+99999", "10E+99998"),
-        ("0.5", "0.500"),
-    ],
+    [("1E-99999", "1.000E-99999"), ("1E+99999", "10E+99998"), ("0.5", "0.500")],
     ids=["small", "large", "plain"],
 )
-# Until the fix, only the small ones differ.
 def test_reads_equal_decimals_alike_however_written(written: str, same: str) -> None:
     operations = Operations(additions=1, subtractions=0, multiplications=0, skipped=0, lookups=0)
 
@@ -258,13 +236,7 @@ class _ShortDecimal(Decimal):
 
 @pytest.mark.parametrize(
     "value",
-    [
-        pytest.param(
-            _DecimalProxy(Decimal("1E+100000")),
-            marks=pytest.mark.xfail(strict=True, raises=(NotTernaryError,)),
-        ),
-        _ShortDecimal("1E+100000"),
-    ],
+    [_DecimalProxy(Decimal("1E+100000")), _ShortDecimal("1E+100000")],
     ids=["a proxy", "a subclass that says it is short"],
 )
 def test_refuses_a_decimal_of_too_many_digits_however_given(value: object) -> None:

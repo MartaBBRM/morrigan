@@ -49,7 +49,7 @@ def written(value: object) -> str:
     try:
         text = str(value)
     except ValueError:
-        return f"a {type(value).__name__} that cannot be written"
+        return f"a {written(type(value).__name__)} that cannot be written"
     if len(text) <= _LONGEST_AS_GIVEN:
         return text
     return f"{text[:_KEPT]}…{text[-_KEPT:]} ({len(text)} characters)"

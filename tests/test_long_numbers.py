@@ -203,20 +203,15 @@ class Proxy:
             'Weights.of([Decimal("1E+999999999")])',
             "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
         ),
-        pytest.param(
+        (
             'Weights.of([Proxy(Decimal("1E+999999999"))])',
             "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
-            marks=pytest.mark.xfail(run=False, reason="hangs until the fix"),
         ),
         (
             'Operations(1, 0, 0, 0, 0).energy(add=Decimal("1E-999999999"), multiply=1)',
             "add is 1E-999999999, which takes too many digits to read exactly",
         ),
-        pytest.param(
-            'print(Weights.of([Decimal("0E+999999999")]))',
-            "Weights(plus=0, zeros=1, minus=0)",
-            marks=pytest.mark.xfail(strict=True, raises=AssertionError),
-        ),
+        ('print(Weights.of([Decimal("0E+999999999")]))', "Weights(plus=0, zeros=1, minus=0)"),
     ],
     ids=["a weight", "a weight through a proxy", "a cost", "zero with a long exponent"],
 )
