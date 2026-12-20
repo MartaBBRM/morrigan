@@ -1,5 +1,7 @@
 """Numbers far too long to write out still get Morrigan's own errors, with short messages."""
 
+import subprocess
+import sys
 from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
@@ -113,16 +115,6 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
         InvalidNumberError,
         f"lookup must cost zero or more, not -{_SHOWN}",
     ),
-    "weight as a Decimal of a billion digits": (
-        lambda: Weights.of([Decimal("1E+999999999")]),
-        InvalidNumberError,
-        "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
-    ),
-    "cost as a Decimal of a billion digits": (
-        lambda: _NONE.energy(add=Decimal("1E-999999999"), multiply=1),
-        InvalidNumberError,
-        "add is 1E-999999999, which takes too many digits to read exactly",
-    ),
     "cost as a Decimal of one digit too many": (
         lambda: _NONE.energy(add=Decimal("1E+100000"), multiply=1),
         InvalidNumberError,
@@ -190,3 +182,54 @@ def test_reads_a_decimal_of_as_many_digits_as_allowed() -> None:
         Weights.of([Decimal("1E+99999")])
 
     assert str(caught.value) == "weight at position 0 is 1E+99999, not -1, 0 or 1"
+
+
+# Building a number of a billion digits happens inside C, where no alarm can stop it, so
+# these run in a process of their own, which a timeout can stop.
+_PROXY = """
+class Proxy:
+    def __init__(self, wrapped): self.wrapped = wrapped
+    @property
+    def __class__(self): return type(self.wrapped)
+    def __getattr__(self, name): return getattr(self.wrapped, name)
+    def __str__(self): return str(self.wrapped)
+"""
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (
+            'Weights.of([Decimal("1E+999999999")])',
+            "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
+        ),
+        pytest.param(
+            'Weights.of([Proxy(Decimal("1E+999999999"))])',
+            "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
+            marks=pytest.mark.xfail(run=False, reason="hangs until the fix"),
+        ),
+        (
+            'Operations(1, 0, 0, 0, 0).energy(add=Decimal("1E-999999999"), multiply=1)',
+            "add is 1E-999999999, which takes too many digits to read exactly",
+        ),
+        pytest.param(
+            'print(Weights.of([Decimal("0E+999999999")]))',
+            "Weights(plus=0, zeros=1, minus=0)",
+            marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+        ),
+    ],
+    ids=["a weight", "a weight through a proxy", "a cost", "zero with a long exponent"],
+)
+def test_refuses_a_decimal_of_a_billion_digits_in_no_time(call: str, message: str) -> None:
+    code = (
+        "from decimal import Decimal\n"
+        "from morrigan import MorriganError, Operations, Weights\n"
+        f"{_PROXY}\n"
+        f"try:\n    {call}\nexcept MorriganError as error:\n    print(error)\n"
+    )
+
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
+    )
+
+    assert done.stdout.strip() == message

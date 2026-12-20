@@ -105,3 +105,10 @@ def test_writes_anything_given_short(value: object, shown: str) -> None:
 )
 def test_writes_an_amount_with_its_own_plural(count: int, shown: str) -> None:
     assert amount(count, "metadata entry", "metadata entries") == shown
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_writes_a_long_name_of_a_type_short() -> None:
+    unwritable = type("Unwritable" * 10, (), {"__str__": _Unwritable.__str__})()
+
+    assert written(unwritable) == "a Unwritab…writable (100 characters) that cannot be written"
