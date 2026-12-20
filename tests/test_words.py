@@ -1,0 +1,69 @@
+from fractions import Fraction
+
+import pytest
+
+from morrigan._words import amount, number
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (0, "0"),
+        (-7, "-7"),
+        (10**20 - 1, "9" * 20),
+        (-(10**20) + 1, "-" + "9" * 20),
+        (10**20, "10000000…00000000 (21 digits)"),
+        (-(10**20), "-10000000…00000000 (21 digits)"),
+        (2**100, "12676506…03205376 (31 digits)"),
+        (10**5000 + 42, "10000000…00000042 (5001 digits)"),
+        (10**5001 - 1, "99999999…99999999 (5001 digits)"),
+        (Fraction(1, 3), "1/3"),
+        (Fraction(-(10**30), 7), "-10000000…00000000 (31 digits)/7"),
+        (Fraction(1, 10**50 + 1), "1/10000000…00000001 (51 digits)"),
+        (Fraction(10**40, 1), "10000000…00000000 (41 digits)"),
+    ],
+    ids=[
+        "zero",
+        "negative",
+        "20 digits",
+        "minus 20 digits",
+        "21 digits",
+        "minus 21 digits",
+        "2 to the 100",
+        "5001 digits ending in 42",
+        "5001 nines",
+        "a third",
+        "a long numerator",
+        "a long denominator",
+        "a fraction that is whole",
+    ],
+)
+def test_writes_a_number_short_whatever_its_length(value: int | Fraction, shown: str) -> None:
+    assert number(value) == shown
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+def test_counts_the_digits_where_the_first_guess_is_one_short() -> None:
+    # Both have 333 bits, so the first guess is 100 digits for both: right for the first,
+    # one short for the second.
+    assert number(10**100 - 1).endswith("(100 digits)")
+    assert number(10**100).endswith("(101 digits)")
+
+
+@pytest.mark.parametrize(
+    ("count", "shown"),
+    [
+        (1, "1 weight"),
+        (0, "0 weights"),
+        (2, "2 weights"),
+        pytest.param(
+            10**30,
+            "10000000…00000000 (31 digits) weights",
+            marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+        ),
+    ],
+    ids=["one", "none", "two", "31 digits"],
+)
+def test_writes_an_amount_of_things(count: int, shown: str) -> None:
+    assert amount(count, "weight") == shown
