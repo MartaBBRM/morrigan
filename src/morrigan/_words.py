@@ -39,6 +39,22 @@ def number(value: int | Fraction) -> str:
     return f"{sign}{first}…{last:0{_KEPT}d} ({digits} digits)"
 
 
+def written(value: object) -> str:
+    """Write anything the caller gave for a message, cut short if it is long.
+
+    A long text keeps its first and last characters and says how many it has. Something
+    that cannot be written at all, as an int of more than 4300 digits cannot, is named by
+    its type.
+    """
+    try:
+        text = str(value)
+    except ValueError:
+        return f"a {type(value).__name__} that cannot be written"
+    if len(text) <= _LONGEST_AS_GIVEN:
+        return text
+    return f"{text[:_KEPT]}…{text[-_KEPT:]} ({len(text)} characters)"
+
+
 def as_given(value: object, read: Fraction) -> str:
     """Write a number from the caller as it was given, as 0.5 or 1E+5000, if that is short.
 
@@ -53,11 +69,11 @@ def as_given(value: object, read: Fraction) -> str:
     return text if len(text) <= _LONGEST_AS_GIVEN else number(read)
 
 
-def amount(count: int, unit: str) -> str:
-    """Write a number of things for a message: 1 byte, 2 bytes, 1 weight, 2 weights."""
-    return f"1 {unit}" if count == 1 else f"{number(count)} {unit}s"
+def amount(count: int, unit: str, units: str | None = None) -> str:
+    """Write a number of things for a message: 1 byte, 2 bytes, 1 entry, 2 entries.
 
-
-def written(value: object) -> str:
-    """Write anything the caller gave for a message, cut short if it is long."""
-    raise NotImplementedError
+    `units` is the plural, if it is not `unit` with an s.
+    """
+    if count == 1:
+        return f"1 {unit}"
+    return f"{number(count)} {units or unit + 's'}"

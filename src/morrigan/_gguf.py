@@ -224,9 +224,11 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Tensor]:
         _check_start(header)
         tensor_count = header.number(8)
         entry_count = header.number(8)
-        _refuse_more_than_fits(entry_count, _SMALLEST_ENTRY, "metadata entries", header)
+        _refuse_more_than_fits(
+            entry_count, _SMALLEST_ENTRY, ("metadata entry", "metadata entries"), header
+        )
         alignment = _read_metadata(header, entry_count)
-        _refuse_more_than_fits(tensor_count, _SMALLEST_TENSOR, "tensors", header)
+        _refuse_more_than_fits(tensor_count, _SMALLEST_TENSOR, ("tensor", "tensors"), header)
         tensors = _read_tensors(header, tensor_count)
         start = _padded(file.tell(), alignment)
         _check_layout(tensors, alignment, max(0, size - start))
@@ -309,13 +311,15 @@ def _check_start(header: _Header) -> None:
         raise InvalidFileError(msg)
 
 
-def _refuse_more_than_fits(count: int, smallest: int, what: str, header: _Header) -> None:
+def _refuse_more_than_fits(
+    count: int, smallest: int, what: tuple[str, str], header: _Header
+) -> None:
     """Refuse a count of entries that the rest of the file is too short to hold.
 
     Checking it first stops a damaged count from running a loop billions of times.
     """
     if count * smallest > header.left:
-        msg = f"the header claims {count} {what}, more than the file can hold"
+        msg = f"the header claims {amount(count, *what)}, more than the file can hold"
         raise InvalidFileError(msg)
 
 

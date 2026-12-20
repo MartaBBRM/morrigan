@@ -114,7 +114,6 @@ class _NoRatio:
         raise ValueError
 
 
-@pytest.mark.xfail(strict=True, raises=ZeroDivisionError)
 def test_refuses_a_ratio_with_no_denominator() -> None:
     with pytest.raises(InvalidNumberError) as caught:
         Weights.of([_NoRatio()])

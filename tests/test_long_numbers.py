@@ -161,28 +161,7 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-_NEW = {
-    "cost as a Decimal of one digit too many",
-    "a NaN with a long payload",
-}
-# Reading these hangs until the fix, so they are not run.
-_HANGS = {"weight as a Decimal of a billion digits", "cost as a Decimal of a billion digits"}
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(case, marks=pytest.mark.xfail(run=False, reason="hangs until the fix"))
-        if case in _HANGS
-        else pytest.param(
-            case,
-            marks=pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception)),
-        )
-        if case in _NEW
-        else case
-        for case in sorted(_CASES)
-    ],
-)
+@pytest.mark.parametrize("case", sorted(_CASES))
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 
@@ -193,7 +172,6 @@ def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> N
     assert len(str(caught.value)) < 200
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 def test_writes_a_long_number_of_bits_needed_short(monkeypatch: pytest.MonkeyPatch) -> None:
     # Working out the bits that 10**5000 weights need takes seconds, so the answer is given.
     monkeypatch.setattr(morrigan._packing, "least_bits", lambda _: _HUGE)  # noqa: SLF001

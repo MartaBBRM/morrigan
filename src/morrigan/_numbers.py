@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Protocol, SupportsIndex, TypeGuard, TypeVar, runtime_checkable
 
 from morrigan._errors import InvalidNumberError
-from morrigan._words import number
+from morrigan._words import number, written
 
 
 @runtime_checkable
@@ -18,6 +18,11 @@ class _Ratio(Protocol):
 
 
 _Kind = TypeVar("_Kind")
+
+# The most digits a Decimal may take, its own and its exponent's, to be read exactly: far
+# more than any count or cost needs, and read in milliseconds. A Decimal is the one number
+# that can be written short and still take billions of digits, as 1E+999999999.
+_MOST_DECIMAL_DIGITS = 100_000
 
 Number = SupportsIndex | _Ratio
 """A number read at its exact value: an int, float, Fraction, Decimal or NumPy number."""
@@ -58,6 +63,11 @@ def exact(value: Number, name: str) -> Fraction:
     if isinstance(value, bool):
         msg = f"{name} must be a number, not a bool"
         raise TypeError(msg)
+    if is_really(value, Decimal) and Decimal.is_finite(value):
+        _, digits, exponent = Decimal.as_tuple(value)
+        if len(digits) + abs(int(exponent)) > _MOST_DECIMAL_DIGITS:
+            msg = f"{name} is {written(value)}, which takes too many digits to read exactly"
+            raise InvalidNumberError(msg)
     try:
         standard = _standard(value)
         if standard is not None:
@@ -72,8 +82,9 @@ def exact(value: Number, name: str) -> Fraction:
         as_integer_ratio = getattr(value, "as_integer_ratio", None)
         if callable(as_integer_ratio):
             return Fraction(*as_integer_ratio())
-    except (ValueError, OverflowError):
-        msg = f"{name} must be a finite number, not {value}"
+    except (ValueError, OverflowError, ZeroDivisionError):
+        # A ratio with a denominator of zero is no finite number either.
+        msg = f"{name} must be a finite number, not {written(value)}"
         raise InvalidNumberError(msg) from None
     msg = f"{name} must be a number, not {type(value).__name__}"
     raise TypeError(msg)

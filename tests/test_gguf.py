@@ -684,7 +684,6 @@ class TestDamagedFiles:
             "the header claims 2 tensors, more than the file can hold"
         )
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_refuses_one_tensor_the_file_cannot_hold(self, tmp_path: Path) -> None:
         content = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + bytes(23)
 
@@ -692,7 +691,6 @@ class TestDamagedFiles:
             "the header claims 1 tensor, more than the file can hold"
         )
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_refuses_one_metadata_entry_the_file_cannot_hold(self, tmp_path: Path) -> None:
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + bytes(13)
 

@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg"
 from decimal import Decimal
 from fractions import Fraction
 
@@ -85,7 +84,6 @@ class _Unwritable:
         raise ValueError
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 @pytest.mark.parametrize(
     ("value", "shown"),
     [
@@ -100,7 +98,6 @@ def test_writes_anything_given_short(value: object, shown: str) -> None:
     assert written(value) == shown
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError)
 @pytest.mark.parametrize(
     ("count", "shown"),
     [(1, "1 metadata entry"), (2, "2 metadata entries")],

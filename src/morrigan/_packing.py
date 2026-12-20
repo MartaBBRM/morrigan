@@ -10,7 +10,7 @@ from typing import SupportsIndex
 
 from morrigan._errors import InvalidNumberError
 from morrigan._numbers import whole
-from morrigan._words import number
+from morrigan._words import amount, number
 
 # Digits of log2(3) beyond those of the count, and how many more each undecided try adds.
 _SPARE_DIGITS = 20
@@ -103,8 +103,8 @@ class Packing:
         needed = least_bits(self.weights)
         if self.bits < needed:
             msg = (
-                f"{number(self.bits)} bits cannot hold {number(self.weights)} ternary"
-                f" weights, which need at least {number(needed)}"
+                f"{amount(self.bits, 'bit')} cannot hold"
+                f" {amount(self.weights, 'ternary weight')}, which need at least {number(needed)}"
             )
             raise InvalidNumberError(msg)
 
