@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 import morrigan._files
 import morrigan._safetensors
-from morrigan import InvalidFileError, NotTernaryError, Weights, read_safetensors
+from morrigan import InvalidFileError, NotTernaryError, Tensor, Weights, read_safetensors
 
 # Pipes, /dev/fd, folders opened as files and SIGALRM behave differently on Windows, or are
 # missing there, so the tests that need them run on POSIX systems only.
@@ -47,6 +47,41 @@ def _pack(weights: list[int]) -> bytes:
         sum(code << (2 * place) for place, code in enumerate(codes[at : at + 4]))
         for at in range(0, len(codes), 4)
     )
+
+
+@pytest.mark.xfail(strict=True, raises=(AttributeError, NotImplementedError))
+class TestShapes:
+    # Each byte holds a weight of four rows, so each row of bytes is four outputs.
+    @pytest.mark.parametrize(
+        ("shape", "outputs", "scales_per_row"),
+        [
+            ([], 4, 1),
+            ([2], 8, 1),
+            ([2, 3], 8, 1),
+            ([1, 2, 3], 4, 1),
+            ([0, 3], 0, 0),
+            ([2, 0], 8, 0),
+        ],
+    )
+    def test_gives_each_tensor_four_outputs_a_row_and_one_scale(
+        self, tmp_path: Path, shape: list[int], outputs: int, scales_per_row: int
+    ) -> None:
+        size = 1
+        for length in shape:
+            size *= length
+        path = _write(
+            tmp_path / "model.safetensors",
+            {"layer.weight": _packed(shape, 0, size)},
+            bytes([_FOUR_ZEROS] * size),
+        )
+
+        assert read_safetensors(path) == {  # type: ignore[comparison-overlap]  # until the readers give tensors
+            "layer.weight": Tensor(
+                Weights(plus=0, zeros=4 * size, minus=0),
+                outputs=outputs,
+                scales_per_row=scales_per_row,
+            )
+        }
 
 
 class TestCounting:

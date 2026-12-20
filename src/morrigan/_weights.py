@@ -252,3 +252,20 @@ class Weights:
         return Operations(
             additions=self.count, subtractions=0, multiplications=self.count, skipped=0
         )
+
+
+@dataclass(frozen=True, slots=True)
+class Tensor:
+    """Ternary weights with their shape: how many outputs they feed, and how many scales."""
+
+    weights: Weights
+    outputs: int
+    scales_per_row: int
+
+    def __post_init__(self) -> None:
+        """Check that the weights split into the outputs, and each row into the scales."""
+        raise NotImplementedError
+
+    def scale_operations(self) -> Operations:
+        """Return what the scales of this tensor cost for one input."""
+        raise NotImplementedError

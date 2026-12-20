@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 
 import morrigan._files
 import morrigan._gguf
-from morrigan import InvalidFileError, NotTernaryError, Weights, read_gguf
+from morrigan import InvalidFileError, NotTernaryError, Tensor, Weights, read_gguf
 
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
@@ -138,6 +138,57 @@ def _tq1_0(weights: Sequence[int]) -> bytes:
 
 def _ptq1_0(weights: Sequence[int]) -> bytes:
     return _trit_blocks(weights, [16, 8], 2)
+
+
+@pytest.mark.xfail(strict=True, raises=(AttributeError, NotImplementedError))
+class TestShapes:
+    @pytest.mark.parametrize(
+        ("shape", "kind", "data", "expected"),
+        [
+            ([8], _I2_S, _i2_s(_pack([0] * 8)), (1, 1)),
+            ([8, 3], _I2_S, _i2_s(_pack([0] * 24)), (3, 1)),
+            ([4, 2, 3], _I2_S, _i2_s(_pack([0] * 24)), (6, 1)),
+            ([256, 3], _TQ2_0, _tq2_0(_pack([0] * 768)), (3, 1)),
+            ([512, 1], _TQ1_0, _tq1_0([0] * 512), (1, 2)),
+            ([128, 3], _PTQ1_0, _ptq1_0([0] * 384), (3, 1)),
+            ([128, 2, 1, 2], _Q2_0, _q2_0(_pack([0] * 512)), (4, 2)),
+            ([256, 2], _PQ2_0, _pq2_0(_pack([0] * 512)), (2, 2)),
+        ],
+    )
+    def test_gives_each_tensor_its_outputs_and_scales(
+        self,
+        tmp_path: Path,
+        shape: list[int],
+        kind: int,
+        data: bytes,
+        expected: tuple[int, int],
+    ) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)], data))
+
+        tensor = read_gguf(path)["w"]
+
+        assert (tensor.outputs, tensor.scales_per_row) == expected  # type: ignore[attr-defined]  # until the readers give tensors
+        assert tensor.weights.count == expected[0] * shape[0]  # type: ignore[attr-defined]  # until the readers give tensors
+
+    @pytest.mark.parametrize(
+        ("shape", "kind", "outputs", "scales_per_row"),
+        [
+            ([0, 5], _I2_S, 5, 0),
+            ([8, 0], _I2_S, 0, 1),
+            ([0, 5], _TQ2_0, 5, 0),
+            ([256, 0], _TQ2_0, 0, 1),
+        ],
+    )
+    def test_gives_an_empty_tensor_its_shape(
+        self, tmp_path: Path, shape: list[int], kind: int, outputs: int, scales_per_row: int
+    ) -> None:
+        path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)]))
+
+        assert read_gguf(path) == {  # type: ignore[comparison-overlap]  # until the readers give tensors
+            "w": Tensor(
+                Weights(plus=0, zeros=0, minus=0), outputs=outputs, scales_per_row=scales_per_row
+            )
+        }
 
 
 class TestCounting:

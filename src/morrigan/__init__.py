@@ -23,7 +23,7 @@ from morrigan._packing import (
     least_bits,
 )
 from morrigan._safetensors import read_safetensors
-from morrigan._weights import Operations, Weights
+from morrigan._weights import Operations, Tensor, Weights
 
 __version__ = "0.1.0.dev0"
 
@@ -44,6 +44,7 @@ __all__ = [
     "NotTernaryError",
     "Operations",
     "Packing",
+    "Tensor",
     "Weights",
     "__version__",
     "least_bits",
