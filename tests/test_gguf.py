@@ -1,3 +1,4 @@
+# mypy: disable-error-code="call-arg, attr-defined"
 import os
 import struct
 import sys
@@ -146,18 +147,19 @@ def _ptq1_0(weights: Sequence[int]) -> bytes:
     return _trit_blocks(weights, [16, 8], 2)
 
 
+@pytest.mark.xfail(strict=True, raises=(TypeError, AttributeError, AssertionError))
 class TestShapes:
     @pytest.mark.parametrize(
         ("shape", "kind", "data", "expected"),
         [
             ([8], _I2_S, _i2_s(_pack([0] * 8)), (1, 1)),
-            ([8, 3], _I2_S, _i2_s(_pack([0] * 24)), (3, 1)),
-            ([4, 2, 3], _I2_S, _i2_s(_pack([0] * 24)), (6, 1)),
-            ([256, 3], _TQ2_0, _tq2_0(_pack([0] * 768)), (3, 1)),
+            ([8, 3], _I2_S, _i2_s(_pack([0] * 24)), (3, 3)),
+            ([4, 2, 3], _I2_S, _i2_s(_pack([0] * 24)), (6, 6)),
+            ([256, 3], _TQ2_0, _tq2_0(_pack([0] * 768)), (3, 3)),
             ([512, 1], _TQ1_0, _tq1_0([0] * 512), (1, 2)),
-            ([128, 3], _PTQ1_0, _ptq1_0([0] * 384), (3, 1)),
-            ([128, 2, 1, 2], _Q2_0, _q2_0(_pack([0] * 512)), (4, 2)),
-            ([256, 2], _PQ2_0, _pq2_0(_pack([0] * 512)), (2, 2)),
+            ([128, 3], _PTQ1_0, _ptq1_0([0] * 384), (3, 3)),
+            ([128, 2, 1, 2], _Q2_0, _q2_0(_pack([0] * 512)), (4, 8)),
+            ([256, 2], _PQ2_0, _pq2_0(_pack([0] * 512)), (2, 4)),
         ],
     )
     def test_gives_each_tensor_its_outputs_and_scales(
@@ -172,27 +174,25 @@ class TestShapes:
 
         tensor = read_gguf(path)["w"]
 
-        assert (tensor.outputs, tensor.scales_per_row) == expected
+        assert (tensor.outputs, tensor.scales) == expected
         assert tensor.weights.count == expected[0] * shape[0]
 
     @pytest.mark.parametrize(
-        ("shape", "kind", "outputs", "scales_per_row"),
+        ("shape", "kind", "outputs"),
         [
-            ([0, 5], _I2_S, 5, 0),
-            ([8, 0], _I2_S, 0, 1),
-            ([0, 5], _TQ2_0, 5, 0),
-            ([256, 0], _TQ2_0, 0, 1),
+            ([0, 5], _I2_S, 5),
+            ([8, 0], _I2_S, 0),
+            ([0, 5], _TQ2_0, 5),
+            ([256, 0], _TQ2_0, 0),
         ],
     )
     def test_gives_an_empty_tensor_its_shape(
-        self, tmp_path: Path, shape: list[int], kind: int, outputs: int, scales_per_row: int
+        self, tmp_path: Path, shape: list[int], kind: int, outputs: int
     ) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)]))
 
         assert read_gguf(path) == {
-            "w": Tensor(
-                Weights(plus=0, zeros=0, minus=0), outputs=outputs, scales_per_row=scales_per_row
-            )
+            "w": Tensor(Weights(plus=0, zeros=0, minus=0), outputs=outputs, scales=0)
         }
 
 

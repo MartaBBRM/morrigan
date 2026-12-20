@@ -1,3 +1,4 @@
+# mypy: disable-error-code="call-arg, attr-defined"
 import json
 import os
 import struct
@@ -55,21 +56,23 @@ def _pack(weights: list[int]) -> bytes:
     )
 
 
+@pytest.mark.xfail(strict=True, raises=(TypeError, AttributeError, AssertionError))
 class TestShapes:
-    # Each byte holds a weight of four rows, so each row of bytes is four outputs.
+    # Each byte holds a weight of four rows, so each row of bytes is four outputs, and the
+    # one scale of the tensor multiplies the sum of each.
     @pytest.mark.parametrize(
-        ("shape", "outputs", "scales_per_row"),
+        ("shape", "outputs", "scales"),
         [
-            ([], 4, 1),
-            ([2], 8, 1),
-            ([2, 3], 8, 1),
-            ([1, 2, 3], 4, 1),
+            ([], 4, 4),
+            ([2], 8, 8),
+            ([2, 3], 8, 8),
+            ([1, 2, 3], 4, 4),
             ([0, 3], 0, 0),
             ([2, 0], 8, 0),
         ],
     )
-    def test_gives_each_tensor_four_outputs_a_row_and_one_scale(
-        self, tmp_path: Path, shape: list[int], outputs: int, scales_per_row: int
+    def test_gives_each_tensor_four_outputs_a_row_and_one_scale_an_output(
+        self, tmp_path: Path, shape: list[int], outputs: int, scales: int
     ) -> None:
         size = 1
         for length in shape:
@@ -84,7 +87,7 @@ class TestShapes:
             "layer.weight": Tensor(
                 Weights(plus=0, zeros=4 * size, minus=0),
                 outputs=outputs,
-                scales_per_row=scales_per_row,
+                scales=scales,
             )
         }
 
