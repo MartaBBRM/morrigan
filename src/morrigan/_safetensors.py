@@ -102,6 +102,12 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
         >>> import os; os.remove(file.name)
 
     """
+    # The limit is checked first: a wrong one is a wrong call, whatever the file.
+    most_scales = whole(float_scales, "float_scales")
+    # The number stays out of the message: it can have any number of digits.
+    if most_scales > MOST_SCALES:
+        msg = f"float_scales must be at most {MOST_SCALES}"
+        raise InvalidNumberError(msg)
     with opened(path) as (file, file_size):
         header = _header(file)
         start = file.tell()
@@ -109,11 +115,6 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
         if size < 0:
             msg = "the file is shorter than its header"
             raise InvalidFileError(msg)
-        most_scales = whole(float_scales, "float_scales")
-        # The number stays out of the message: it can have any number of digits.
-        if most_scales > MOST_SCALES:
-            msg = f"float_scales must be at most {MOST_SCALES}"
-            raise InvalidNumberError(msg)
         tensors = {
             name: _tensor(name, entry, size, floats=most_scales > 0)
             for name, entry in header.items()

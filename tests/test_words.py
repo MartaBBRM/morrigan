@@ -5,7 +5,6 @@ import pytest
 from morrigan._words import amount, number
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 @pytest.mark.parametrize(
     ("value", "shown"),
     [
@@ -43,7 +42,6 @@ def test_writes_a_number_short_whatever_its_length(value: int | Fraction, shown:
     assert number(value) == shown
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 def test_counts_the_digits_where_the_first_guess_is_one_short() -> None:
     # Both have 333 bits, so the first guess is 100 digits for both: right for the first,
     # one short for the second.
@@ -57,11 +55,7 @@ def test_counts_the_digits_where_the_first_guess_is_one_short() -> None:
         (1, "1 weight"),
         (0, "0 weights"),
         (2, "2 weights"),
-        pytest.param(
-            10**30,
-            "10000000…00000000 (31 digits) weights",
-            marks=pytest.mark.xfail(strict=True, raises=AssertionError),
-        ),
+        (10**30, "10000000…00000000 (31 digits) weights"),
     ],
     ids=["one", "none", "two", "31 digits"],
 )

@@ -7,12 +7,36 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fractions import Fraction
 
-
-def amount(count: int, unit: str) -> str:
-    """Write a number of things for a message: 1 byte, 2 bytes, 1 weight, 2 weights."""
-    return f"1 {unit}" if count == 1 else f"{count} {unit}s"
+# A whole number of more digits than this is shown by its first and last few, and how many
+# digits it has: Python will not write out more than 4300, and a message stays short.
+_MOST_DIGITS = 20
+_KEPT = 8
+# log10(2), for a first guess at the number of digits from the number of bits.
+_DIGITS_A_BIT = 0.30102999566398120
 
 
 def number(value: int | Fraction) -> str:
-    """Write a whole number or a fraction for a message, however many digits it has."""
-    raise NotImplementedError
+    """Write a whole number or a fraction for a message, however many digits it has.
+
+    A long whole number keeps its first and last digits and says how many it has, as
+    12345678…12345678 (5001 digits); a fraction is written part by part, so that its
+    bar never goes missing in the middle of a cut.
+    """
+    if value.denominator != 1:
+        return f"{number(value.numerator)}/{number(value.denominator)}"
+    sign = "-" if value < 0 else ""
+    size = abs(int(value))
+    if size < 10**_MOST_DIGITS:
+        return f"{sign}{size}"
+    # The guess is the number of digits or one less.
+    digits = int(size.bit_length() * _DIGITS_A_BIT)
+    if size >= 10**digits:
+        digits += 1
+    first = size // 10 ** (digits - _KEPT)
+    last = size % 10**_KEPT
+    return f"{sign}{first}…{last:0{_KEPT}d} ({digits} digits)"
+
+
+def amount(count: int, unit: str) -> str:
+    """Write a number of things for a message: 1 byte, 2 bytes, 1 weight, 2 weights."""
+    return f"1 {unit}" if count == 1 else f"{number(count)} {unit}s"

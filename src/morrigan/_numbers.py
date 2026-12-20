@@ -9,6 +9,7 @@ from fractions import Fraction
 from typing import Protocol, SupportsIndex, TypeGuard, TypeVar, runtime_checkable
 
 from morrigan._errors import InvalidNumberError
+from morrigan._words import number
 
 
 @runtime_checkable
@@ -33,14 +34,14 @@ def whole(value: SupportsIndex, name: str) -> int:
         msg = f"{name} must be a whole number, not a bool"
         raise TypeError(msg)
     try:
-        number = operator.index(value)
+        count = operator.index(value)
     except TypeError:
         msg = f"{name} must be a whole number, not {type(value).__name__}"
         raise TypeError(msg) from None
-    if number < 0:
-        msg = f"{name} must be zero or more, not {number}"
+    if count < 0:
+        msg = f"{name} must be zero or more, not {number(count)}"
         raise InvalidNumberError(msg)
-    return number
+    return count
 
 
 def exact(value: Number, name: str) -> Fraction:

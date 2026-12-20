@@ -11,7 +11,7 @@ from typing import Self
 from morrigan._errors import InvalidNumberError, NotTernaryError
 from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
-from morrigan._words import amount
+from morrigan._words import amount, number
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
@@ -20,7 +20,7 @@ def _cost(value: Number, name: str) -> Fraction:
     """Read a cost the caller gives: an exact number of zero or more, in any unit."""
     cost = exact(value, name)
     if cost < 0:
-        msg = f"{name} must cost zero or more, not {cost}"
+        msg = f"{name} must cost zero or more, not {number(cost)}"
         raise InvalidNumberError(msg)
     return cost
 
@@ -110,9 +110,14 @@ class Weights:
         counts = {-1: 0, 0: 0, 1: 0}
         for position, value in enumerate(values):
             name = f"weight at position {position}"
-            weight = _TERNARY.get(exact(value, name))
+            read = exact(value, name)
+            weight = _TERNARY.get(read)
             if weight is None:
-                msg = f"{name} is {value}, not -1, 0 or 1"
+                # A whole number or a fraction is written by its value, which is the same
+                # but can be long; any other number as itself, as 0.5 or 1E+5000.
+                exactly = is_really(value, int) or is_really(value, Fraction)
+                shown = number(read) if exactly else value
+                msg = f"{name} is {shown}, not -1, 0 or 1"
                 raise NotTernaryError(msg)
             counts[weight] += 1
         return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])
