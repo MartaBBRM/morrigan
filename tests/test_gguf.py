@@ -172,7 +172,7 @@ class TestShapes:
 
         tensor = read_gguf(path)["w"]
 
-        assert (tensor.outputs, tensor.scales) == expected
+        assert (tensor.outputs, tensor.scaled_sums) == expected
         assert tensor.weights.count == expected[0] * shape[0]
 
     @pytest.mark.parametrize(
@@ -190,7 +190,7 @@ class TestShapes:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)]))
 
         assert read_gguf(path) == {
-            "w": Tensor(Weights(plus=0, zeros=0, minus=0), outputs=outputs, scales=0)
+            "w": Tensor(Weights(plus=0, zeros=0, minus=0), outputs=outputs, scaled_sums=0)
         }
 
 

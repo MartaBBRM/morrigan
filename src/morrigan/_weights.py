@@ -214,19 +214,20 @@ class Weights:
 
 @dataclass(frozen=True, slots=True)
 class Tensor:
-    """Ternary weights with their shape: how many outputs they feed, and how many scales.
+    """Ternary weights with their shape: how many outputs they feed, and how many sums are scaled.
 
     Ternary weights are -1, 0 or 1 times a scale. The weights are `outputs` rows, one for
-    each output, and the sum of the weights of a row that share a scale is multiplied by
-    it: `scales` counts those multiplications, for all the rows. One scale for the whole
-    tensor is one for each output; one for every 128 weights of a row is the number of
-    weights divided by 128. Each scale multiplies one weight or more, and weights other
-    than zero need one. `read_safetensors` and `read_gguf` give a Tensor for each tensor
-    they count, its shape and scales read from the file; for weights counted another way,
+    each output, and the weights of a row that share a scale are summed, then the sum is
+    multiplied by the scale: `scaled_sums` counts those sums, for all the rows. One scale
+    for the whole tensor still scales the sum of every output, so `scaled_sums` is
+    `outputs`; one scale for every 128 weights of a row makes it the number of weights
+    divided by 128. Each scaled sum holds one weight or more, and weights other than zero
+    are in one. `read_safetensors` and `read_gguf` give a Tensor for each tensor they
+    count, its shape and scaled sums read from the file; for weights counted another way,
     give them yourself.
 
     Example:
-        >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scales=4)
+        >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scaled_sums=4)
         >>> tensor.weights.operations
         Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
         >>> tensor.scale_operations()
@@ -236,17 +237,17 @@ class Tensor:
 
     weights: Weights
     outputs: int
-    scales: int
+    scaled_sums: int
 
     def __post_init__(self) -> None:
-        """Check that the weights split evenly into the outputs, and that the scales fit them."""
+        """Check that the weights split evenly into the outputs, and the scaled sums fit them."""
         if not is_really(self.weights, Weights):
             msg = f"weights must be Weights, not {type(self.weights).__name__}"
             raise TypeError(msg)
         outputs = whole(self.outputs, "outputs")
-        scales = whole(self.scales, "scales")
+        sums = whole(self.scaled_sums, "scaled_sums")
         object.__setattr__(self, "outputs", outputs)
-        object.__setattr__(self, "scales", scales)
+        object.__setattr__(self, "scaled_sums", sums)
         count = self.weights.count
         if outputs:
             if count % outputs:
@@ -258,20 +259,23 @@ class Tensor:
         elif count:
             msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
             raise InvalidNumberError(msg)
-        if scales > count:
-            msg = f"{amount(count, 'weight')} cannot have {amount(scales, 'scale')}"
+        if sums > count:
+            msg = f"{amount(count, 'weight')} cannot make {amount(sums, 'scaled sum')}"
             raise InvalidNumberError(msg)
-        if not scales and self.weights.zeros < count:
-            msg = "weights other than zero need a scale"
+        if not sums and self.weights.zeros < count:
+            msg = "weights other than zero need a scaled sum"
             raise InvalidNumberError(msg)
 
     def scale_operations(self) -> Operations:
         """Return what the scales of this tensor cost for one input.
 
-        Each sum of weights that share a scale is multiplied by it and added to its output,
-        which starts from zero: one multiplication and one addition for each scale, on top
-        of the operations of the weights themselves.
+        Each scaled sum is multiplied by its scale and added to its output, which starts
+        from zero: one multiplication and one addition for each, on top of the operations
+        of the weights themselves.
         """
         return Operations(
-            additions=self.scales, subtractions=0, multiplications=self.scales, skipped=0
+            additions=self.scaled_sums,
+            subtractions=0,
+            multiplications=self.scaled_sums,
+            skipped=0,
         )

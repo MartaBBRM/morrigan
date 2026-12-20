@@ -13,42 +13,42 @@ _ZEROS = Weights(plus=0, zeros=12, minus=0)
 
 class TestTensor:
     def test_keeps_the_weights_and_their_shape(self) -> None:
-        tensor = Tensor(_TWELVE, outputs=3, scales=6)
+        tensor = Tensor(_TWELVE, outputs=3, scaled_sums=6)
 
-        assert (tensor.weights, tensor.outputs, tensor.scales) == (_TWELVE, 3, 6)
+        assert (tensor.weights, tensor.outputs, tensor.scaled_sums) == (_TWELVE, 3, 6)
 
     def test_shows_what_it_holds(self) -> None:
-        assert repr(Tensor(_TWELVE, outputs=3, scales=3)) == (
-            "Tensor(weights=Weights(plus=3, zeros=5, minus=4), outputs=3, scales=3)"
+        assert repr(Tensor(_TWELVE, outputs=3, scaled_sums=3)) == (
+            "Tensor(weights=Weights(plus=3, zeros=5, minus=4), outputs=3, scaled_sums=3)"
         )
 
     def test_is_equal_to_a_tensor_with_the_same_weights_and_shape(self) -> None:
-        tensor = Tensor(_TWELVE, outputs=3, scales=3)
+        tensor = Tensor(_TWELVE, outputs=3, scaled_sums=3)
 
-        assert tensor == Tensor(Weights(plus=3, zeros=5, minus=4), outputs=3, scales=3)
-        assert tensor != Tensor(_TWELVE, outputs=4, scales=3)
-        assert tensor != Tensor(_TWELVE, outputs=3, scales=4)
-        assert hash(tensor) == hash(Tensor(_TWELVE, outputs=3, scales=3))
+        assert tensor == Tensor(Weights(plus=3, zeros=5, minus=4), outputs=3, scaled_sums=3)
+        assert tensor != Tensor(_TWELVE, outputs=4, scaled_sums=3)
+        assert tensor != Tensor(_TWELVE, outputs=3, scaled_sums=4)
+        assert hash(tensor) == hash(Tensor(_TWELVE, outputs=3, scaled_sums=3))
 
     def test_cannot_be_changed(self) -> None:
-        tensor = Tensor(_TWELVE, outputs=3, scales=3)
+        tensor = Tensor(_TWELVE, outputs=3, scaled_sums=3)
 
         with pytest.raises(AttributeError):
-            tensor.scales = 4  # type: ignore[misc]
+            tensor.scaled_sums = 4  # type: ignore[misc]
 
     def test_reads_its_counts_as_plain_ints(self) -> None:
         class Count(int):
             pass
 
-        tensor = Tensor(_TWELVE, outputs=Count(3), scales=Count(6))
+        tensor = Tensor(_TWELVE, outputs=Count(3), scaled_sums=Count(6))
 
         assert type(tensor.outputs) is int
-        assert type(tensor.scales) is int
+        assert type(tensor.scaled_sums) is int
 
-    # Scales need not split the rows evenly: a row can have more scales than another, as
+    # Scaled sums need not split the rows evenly: a row can have more than another, as
     # when a model was trained in parts, and a row of zeros needs none.
     @pytest.mark.parametrize(
-        ("weights", "outputs", "scales"),
+        ("weights", "outputs", "sums"),
         [
             (_TWELVE, 3, 1),
             (_TWELVE, 3, 5),
@@ -59,30 +59,36 @@ class TestTensor:
             (_NONE, 5, 0),
         ],
     )
-    def test_takes_any_number_of_scales_that_fits_the_weights(
-        self, weights: Weights, outputs: int, scales: int
+    def test_takes_any_number_of_scaled_sums_that_fits_the_weights(
+        self, weights: Weights, outputs: int, sums: int
     ) -> None:
-        assert Tensor(weights, outputs=outputs, scales=scales).scales == scales
+        assert Tensor(weights, outputs=outputs, scaled_sums=sums).scaled_sums == sums
 
 
 class TestScaleOperations:
-    def test_multiplies_and_adds_once_for_each_scale(self) -> None:
-        assert Tensor(_TWELVE, outputs=2, scales=6).scale_operations() == Operations(
+    def test_multiplies_and_adds_once_for_each_scaled_sum(self) -> None:
+        assert Tensor(_TWELVE, outputs=2, scaled_sums=6).scale_operations() == Operations(
             additions=6, subtractions=0, multiplications=6, skipped=0
         )
 
-    def test_costs_nothing_without_scales(self) -> None:
-        assert Tensor(_ZEROS, outputs=3, scales=0).scale_operations() == Operations(
+    def test_scales_the_sum_of_every_output_with_one_scale_for_the_tensor(self) -> None:
+        # One scale for the whole tensor is one scaled sum for each output, not one.
+        tensor = Tensor(_TWELVE, outputs=3, scaled_sums=3)
+
+        assert tensor.scale_operations().multiplications == tensor.outputs
+
+    def test_costs_nothing_without_scaled_sums(self) -> None:
+        assert Tensor(_ZEROS, outputs=3, scaled_sums=0).scale_operations() == Operations(
             additions=0, subtractions=0, multiplications=0, skipped=0
         )
 
 
 class TestRefusals:
     @pytest.mark.parametrize(
-        ("weights", "outputs", "scales", "message"),
+        ("weights", "outputs", "sums", "message"),
         [
             (_TWELVE, -1, 1, "outputs must be zero or more, not -1"),
-            (_TWELVE, 3, -1, "scales must be zero or more, not -1"),
+            (_TWELVE, 3, -1, "scaled_sums must be zero or more, not -1"),
             (_TWELVE, 0, 1, "cannot split 12 weights into 0 outputs"),
             (Weights(plus=0, zeros=1, minus=0), 0, 0, "cannot split 1 weight into 0 outputs"),
             (_TWELVE, 5, 1, "cannot split 12 weights evenly into 5 outputs"),
@@ -92,36 +98,36 @@ class TestRefusals:
                 1,
                 "cannot split 1 weight evenly into 2 outputs",
             ),
-            (_TWELVE, 3, 13, "12 weights cannot have 13 scales"),
-            (Weights(plus=1, zeros=0, minus=0), 1, 2, "1 weight cannot have 2 scales"),
-            (_NONE, 5, 1, "0 weights cannot have 1 scale"),
-            (_TWELVE, 3, 0, "weights other than zero need a scale"),
-            (Weights(plus=0, zeros=11, minus=1), 1, 0, "weights other than zero need a scale"),
-            (Weights(plus=2, zeros=0, minus=2), 1, 0, "weights other than zero need a scale"),
-            (Weights(plus=1, zeros=11, minus=0), 1, 0, "weights other than zero need a scale"),
+            (_TWELVE, 3, 13, "12 weights cannot make 13 scaled sums"),
+            (Weights(plus=1, zeros=0, minus=0), 1, 2, "1 weight cannot make 2 scaled sums"),
+            (_NONE, 5, 1, "0 weights cannot make 1 scaled sum"),
+            (_TWELVE, 3, 0, "weights other than zero need a scaled sum"),
+            (Weights(plus=0, zeros=11, minus=1), 1, 0, "weights other than zero need a scaled sum"),
+            (Weights(plus=2, zeros=0, minus=2), 1, 0, "weights other than zero need a scaled sum"),
+            (Weights(plus=1, zeros=11, minus=0), 1, 0, "weights other than zero need a scaled sum"),
         ],
     )
     def test_refuses_a_shape_that_does_not_fit_the_weights(
-        self, weights: Weights, outputs: int, scales: int, message: str
+        self, weights: Weights, outputs: int, sums: int, message: str
     ) -> None:
         with pytest.raises(InvalidNumberError) as caught:
-            Tensor(weights, outputs=outputs, scales=scales)
+            Tensor(weights, outputs=outputs, scaled_sums=sums)
 
         assert str(caught.value) == message
 
     @pytest.mark.parametrize(
-        ("weights", "outputs", "scales", "message"),
+        ("weights", "outputs", "sums", "message"),
         [
             ({"plus": 3}, 3, 1, "weights must be Weights, not dict"),
             (_TWELVE, True, 1, "outputs must be a whole number, not a bool"),
-            (_TWELVE, 3, 1.0, "scales must be a whole number, not float"),
+            (_TWELVE, 3, 1.0, "scaled_sums must be a whole number, not float"),
         ],
     )
     def test_refuses_what_is_not_weights_or_counts(
-        self, weights: Any, outputs: Any, scales: Any, message: str
+        self, weights: Any, outputs: Any, sums: Any, message: str
     ) -> None:
         with pytest.raises(TypeError) as caught:
-            Tensor(weights, outputs=outputs, scales=scales)
+            Tensor(weights, outputs=outputs, scaled_sums=sums)
 
         assert str(caught.value) == message
 
@@ -131,18 +137,16 @@ class TestRefusals:
     st.integers(min_value=1, max_value=50),
     st.data(),
 )
-def test_each_scale_costs_one_multiplication_and_one_addition_and_no_more_than_dense(
+def test_each_scaled_sum_costs_one_multiplication_and_one_addition_and_no_more_than_dense(
     outputs: int, row: int, data: st.DataObject
 ) -> None:
     count = outputs * row
     zeros = data.draw(st.integers(min_value=0, max_value=count - 1))
     plus = data.draw(st.integers(min_value=0, max_value=count - zeros))
     weights = Weights(plus=plus, zeros=zeros, minus=count - zeros - plus)
-    scales = data.draw(st.integers(min_value=1, max_value=count))
+    sums = data.draw(st.integers(min_value=1, max_value=count))
 
-    operations = Tensor(weights, outputs=outputs, scales=scales).scale_operations()
+    operations = Tensor(weights, outputs=outputs, scaled_sums=sums).scale_operations()
 
-    assert operations == Operations(
-        additions=scales, subtractions=0, multiplications=scales, skipped=0
-    )
+    assert operations == Operations(additions=sums, subtractions=0, multiplications=sums, skipped=0)
     assert operations.multiplications <= weights.dense_operations.multiplications

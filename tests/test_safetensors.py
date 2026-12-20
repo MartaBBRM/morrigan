@@ -85,7 +85,7 @@ class TestShapes:
             "layer.weight": Tensor(
                 Weights(plus=0, zeros=4 * size, minus=0),
                 outputs=outputs,
-                scales=scales,
+                scaled_sums=scales,
             )
         }
 
