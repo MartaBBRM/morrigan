@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg, attr-defined"
 import json
 import os
 import struct
@@ -56,7 +55,6 @@ def _pack(weights: list[int]) -> bytes:
     )
 
 
-@pytest.mark.xfail(strict=True, raises=(TypeError, AttributeError, AssertionError))
 class TestShapes:
     # Each byte holds a weight of four rows, so each row of bytes is four outputs, and the
     # one scale of the tensor multiplies the sum of each.

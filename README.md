@@ -139,19 +139,19 @@ ternary. Compare in the same format to see what ternary weights alone save.
 
 Ternary weights are really -1, 0 or 1 times a scale, and each sum has to be multiplied by
 its scale at the end. `Tensor` counts that apart, given how many outputs the layer has
-and how many scales each output's row is split into: one multiplication and one addition
-for each. Apart, because scales are not ternary: the files Morrigan reads
-store them as floats, so here they are priced as 16-bit floats while the weights stay
-8-bit integers. With one scale for the whole layer, as in BitNet b1.58, that is a
-multiplication for each of its 4096 outputs; with one scale for every 128 weights of a
-row, as in PTQ1_0, 32 for each:
+and how many scales multiply its sums: one multiplication and one addition for each.
+Apart, because scales are not ternary: the files Morrigan reads store them as floats, so
+here they are priced as 16-bit floats while the weights stay 8-bit integers. With one
+scale for the whole layer, as in BitNet b1.58, the sum of each of its 4096 outputs is
+multiplied once; with one scale for every 128 weights of a row, as in PTQ1_0, 32 times,
+131,072 multiplications in all:
 
 ```python
 >>> from morrigan import Tensor
 >>> weights = layer.operations.energy(**int8)
->>> weights + Tensor(layer, outputs=4096, scales_per_row=1).scale_operations().energy(**fp16)
+>>> weights + Tensor(layer, outputs=4096, scales=4096).scale_operations().energy(**fp16)
 Fraction(72048, 1)
->>> weights + Tensor(layer, outputs=4096, scales_per_row=32).scale_operations().energy(**fp16)
+>>> weights + Tensor(layer, outputs=4096, scales=131_072).scale_operations().energy(**fp16)
 Fraction(135536, 1)
 
 ```
@@ -210,7 +210,7 @@ fewest bits possible would read this much less than storing them at 2 bits a wei
 way models of the BitNet b1.58 family are published: four weights to a byte. It reads only
 those bytes, a piece at a time, and leaves out the embeddings, norms and scales, which are
 not ternary. Each tensor comes as a `Tensor`: its weights, how many outputs they feed and
-how many scales each row has, read from the file's shapes:
+how many scales multiply their sums, read from the file's shapes:
 
 ```py
 from morrigan import Weights, read_safetensors
@@ -271,8 +271,8 @@ from. It counts the tensors of six types that hold ternary weights:
   writes only 243 of the 256 values; a byte of four weights, only 81.
 
 The scales stored next to the weights are not read, nor is any other tensor, but each
-tensor comes as a `Tensor` that knows how many scales its rows have: one for each block,
-or one in I2_S.
+tensor comes as a `Tensor` that knows how many scales multiply its sums: one for each
+block, or in I2_S one for each output.
 
 ```py
 from morrigan import read_gguf

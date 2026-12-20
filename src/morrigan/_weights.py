@@ -217,15 +217,16 @@ class Tensor:
     """Ternary weights with their shape: how many outputs they feed, and how many scales.
 
     Ternary weights are -1, 0 or 1 times a scale. The weights are `outputs` rows, one for
-    each output, and each row is split into `scales_per_row` equal groups of one weight or
-    more that share a scale: 1 when the whole tensor has one scale, the length of a row
-    divided by the group size when every group has its own. A row of no weights has no
-    scales. `read_safetensors` and `read_gguf` give a Tensor for each tensor they count,
-    its shape and scales read from the file; for weights counted another way, give the
-    shape yourself.
+    each output, and the sum of the weights of a row that share a scale is multiplied by
+    it: `scales` counts those multiplications, for all the rows. One scale for the whole
+    tensor is one for each output; one for every 128 weights of a row is the number of
+    weights divided by 128. Each scale multiplies one weight or more, and weights other
+    than zero need one. `read_safetensors` and `read_gguf` give a Tensor for each tensor
+    they count, its shape and scales read from the file; for weights counted another way,
+    give them yourself.
 
     Example:
-        >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scales_per_row=2)
+        >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scales=4)
         >>> tensor.weights.operations
         Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
         >>> tensor.scale_operations()
@@ -235,42 +236,42 @@ class Tensor:
 
     weights: Weights
     outputs: int
-    scales_per_row: int
+    scales: int
 
     def __post_init__(self) -> None:
-        """Check that the weights split evenly into the outputs, and each row into the scales."""
+        """Check that the weights split evenly into the outputs, and that the scales fit them."""
         if not is_really(self.weights, Weights):
             msg = f"weights must be Weights, not {type(self.weights).__name__}"
             raise TypeError(msg)
         outputs = whole(self.outputs, "outputs")
-        scales = whole(self.scales_per_row, "scales_per_row")
+        scales = whole(self.scales, "scales")
         object.__setattr__(self, "outputs", outputs)
-        object.__setattr__(self, "scales_per_row", scales)
+        object.__setattr__(self, "scales", scales)
         count = self.weights.count
-        if not outputs:
-            # No outputs, no rows: only the weights are left to check.
-            if count:
-                msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
+        if outputs:
+            if count % outputs:
+                msg = (
+                    f"cannot split {amount(count, 'weight')} evenly"
+                    f" into {amount(outputs, 'output')}"
+                )
                 raise InvalidNumberError(msg)
-            return
-        if count % outputs:
-            msg = f"cannot split {amount(count, 'weight')} evenly into {amount(outputs, 'output')}"
+        elif count:
+            msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
             raise InvalidNumberError(msg)
-        row = count // outputs
-        # Each group holds one weight or more, so a row of none has no groups.
-        fits = scales == 0 if row == 0 else scales > 0 and row % scales == 0
-        if not fits:
-            msg = (
-                f"cannot split rows of {amount(row, 'weight')} into {amount(scales, 'equal group')}"
-            )
+        if scales > count:
+            msg = f"{amount(count, 'weight')} cannot have {amount(scales, 'scale')}"
+            raise InvalidNumberError(msg)
+        if not scales and self.weights.zeros < count:
+            msg = "weights other than zero need a scale"
             raise InvalidNumberError(msg)
 
     def scale_operations(self) -> Operations:
         """Return what the scales of this tensor cost for one input.
 
-        Each group's sum is multiplied by its scale and added to its output, which starts
-        from zero: one multiplication and one addition for each scale of each output, on
-        top of the operations of the weights themselves.
+        Each sum of weights that share a scale is multiplied by it and added to its output,
+        which starts from zero: one multiplication and one addition for each scale, on top
+        of the operations of the weights themselves.
         """
-        scales = self.outputs * self.scales_per_row
-        return Operations(additions=scales, subtractions=0, multiplications=scales, skipped=0)
+        return Operations(
+            additions=self.scales, subtractions=0, multiplications=self.scales, skipped=0
+        )

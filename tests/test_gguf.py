@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg, attr-defined"
 import os
 import struct
 import sys
@@ -147,7 +146,6 @@ def _ptq1_0(weights: Sequence[int]) -> bytes:
     return _trit_blocks(weights, [16, 8], 2)
 
 
-@pytest.mark.xfail(strict=True, raises=(TypeError, AttributeError, AssertionError))
 class TestShapes:
     @pytest.mark.parametrize(
         ("shape", "kind", "data", "expected"),

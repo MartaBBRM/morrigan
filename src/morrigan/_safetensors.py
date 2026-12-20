@@ -63,8 +63,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
     padding would be counted as weights; BitNet b1.58 2B4T needs none. The four weights
     of a byte come from four different rows in the published models, so each tensor comes
     with four outputs for every row of bytes, the first dimension of its shape, and with
-    one scale in each row: those models keep one scale for each tensor, in a tensor of its
-    own, which is not read.
+    one scale for each output: those models keep one scale for each tensor, in a tensor
+    of its own, which is not read, and it multiplies the sum of each row.
 
     A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
     raises NotTernaryError. The path must lead to a regular file, which can be read from
@@ -82,7 +82,7 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
         >>> with tempfile.NamedTemporaryFile(suffix=".safetensors", delete=False) as file:
         ...     _ = file.write(struct.pack("<Q", len(header)) + header + packed)
         >>> read_safetensors(file.name)["layer.weight"]
-        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=4, scales_per_row=1)
+        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=4, scales=4)
         >>> import os; os.remove(file.name)
 
     """
@@ -100,7 +100,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
                 count_packed(file, start + tensor.place.start, len(tensor.place), name),
                 # Each byte holds a weight of four rows, so a row of bytes is four outputs.
                 outputs=_WEIGHTS_PER_BYTE * tensor.rows,
-                scales_per_row=1 if tensor.place else 0,
+                # One scale for the tensor multiplies the sum of each row.
+                scales=_WEIGHTS_PER_BYTE * tensor.rows if tensor.place else 0,
             )
             for name, tensor in tensors.items()
             if tensor.packed

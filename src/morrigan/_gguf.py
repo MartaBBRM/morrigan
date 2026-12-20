@@ -188,14 +188,14 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Tensor]:
     block or one for the whole tensor in I2_S, are not read, and a scale of zero still
     leaves the weights it multiplies counted as stored. Each tensor comes with its number of
     outputs, as GGUF gives the length of a row first and the number of rows after it, and
-    with its scales in each row: one for each block, or one in I2_S. bitnet.cpp puts the
-    weights of a byte in a different order on different machines; for counting them, which
-    ones they are does not matter. Other tensors, such as embeddings and norms, are left
-    out, and so are types that other programs number differently, among them bitnet.cpp's
-    TL1. Types 42, 142 and 143 are read as Q2_0, PQ2_0 and PTQ1_0, though other programs
-    gave those numbers to other types: bitnet.cpp to TL2, and ik_llama.cpp in 2024 to IQ2_TN
-    and IQ1_TN. A large tensor of those is refused, but a small one can be counted in the
-    wrong layout.
+    with its scales: one for each block, or in I2_S one for the tensor, so one an output.
+    bitnet.cpp puts the weights of a byte in a different order on different machines; for
+    counting them, which ones they are does not matter. Other tensors, such as embeddings
+    and norms, are left out, and so are types that other programs number differently, among
+    them bitnet.cpp's TL1. Types 42, 142 and 143 are read as Q2_0, PQ2_0 and PTQ1_0, though
+    other programs gave those numbers to other types: bitnet.cpp to TL2, and ik_llama.cpp in
+    2024 to IQ2_TN and IQ1_TN. A large tensor of those is refused, but a small one can be
+    counted in the wrong layout.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
     InvalidFileError, and a byte with the code for 2 raises NotTernaryError.
@@ -215,7 +215,7 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Tensor]:
         >>> with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as file:
         ...     _ = file.write(header + padding + data)
         >>> read_gguf(file.name)["layer.weight"]
-        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=1, scales_per_row=1)
+        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=1, scales=1)
         >>> import os; os.remove(file.name)
 
     """
@@ -234,7 +234,7 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Tensor]:
             tensor.name: Tensor(
                 _count(file, start, tensor),
                 outputs=tensor.outputs,
-                scales_per_row=tensor.scales_per_row,
+                scales=tensor.scales,
             )
             for tensor in tensors
             if tensor.counted
@@ -394,11 +394,11 @@ class _Tensor(NamedTuple):
     row: int
 
     @property
-    def scales_per_row(self) -> int:
-        """Tell how many scales each row of a counted tensor has: none in an empty row."""
+    def scales(self) -> int:
+        """Tell how many scales multiply a counted tensor: one a block, one a row in I2_S."""
         if self.kind in _BLOCKS:
-            return self.row // _BLOCKS[self.kind].weights
-        return 1 if self.row else 0
+            return self.weights // _BLOCKS[self.kind].weights
+        return self.outputs if self.row else 0
 
     @property
     def counted(self) -> bool:
