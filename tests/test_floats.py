@@ -98,6 +98,11 @@ class TestCounting:
 
         assert read_safetensors(path, float_scales=2)["w"].scaled_sums == 1
 
+    def test_takes_the_highest_limit(self, tmp_path: Path) -> None:
+        path = _one(tmp_path, [1, 2], [0.5, -0.25])
+
+        assert read_safetensors(path, float_scales=65_536)["w"].scaled_sums == 2
+
     def test_counts_a_matrix_with_as_many_scales_as_allowed(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 3], [0.5, 0.25, -0.125])
 
@@ -202,6 +207,25 @@ class TestMemory:
         # million values, which takes some 50 MB.
         assert peak < 20_000_000
 
+    def test_gives_up_on_many_different_values_even_at_the_highest_limit(
+        self, tmp_path: Path
+    ) -> None:
+        # Two million different floats, more than the most scales a matrix may have.
+        raw = array("I", range(0x3F80_0000, 0x3F80_0000 + 2_000_000))
+        if sys.byteorder == "big":
+            raw.byteswap()
+        path = _write(tmp_path / "model.safetensors", {"w": ("F32", [1000, 2000], raw.tobytes())})
+
+        tracemalloc.start()
+        try:
+            counted = read_safetensors(path, float_scales=65_536)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert counted == {}
+        assert peak < 40_000_000
+
 
 class TestLeftOut:
     def test_reads_no_floats_by_default(self, tmp_path: Path) -> None:
@@ -275,6 +299,20 @@ class TestRefusals:
             read_safetensors(path, float_scales=1)
 
         assert str(caught.value) == "the file ended before tensor 'w' did"
+
+    @pytest.mark.parametrize(
+        "limit", [65_537, 10**9, pytest.param(10**5000, id="a number of 5001 digits")]
+    )
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_refuses_a_limit_above_the_most_scales_a_matrix_may_have(
+        self, tmp_path: Path, limit: int
+    ) -> None:
+        path = _one(tmp_path, [1, 1], [0.5])
+
+        with pytest.raises(InvalidNumberError) as caught:
+            read_safetensors(path, float_scales=limit)
+
+        assert str(caught.value) == "float_scales must be at most 65536"
 
     def test_refuses_a_negative_limit(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 1], [0.5])
