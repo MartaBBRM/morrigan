@@ -267,6 +267,10 @@ class Tensor:
             msg = "weights other than zero need a scaled sum"
             raise InvalidNumberError(msg)
 
+    def lut_operations(self, *, weights_per_lookup: int) -> Operations:
+        """Return what one input costs through a kernel that looks sums up in tables."""
+        raise NotImplementedError
+
     def scale_operations(self) -> Operations:
         """Return what the scales of this tensor cost for one input.
 
@@ -280,3 +284,8 @@ class Tensor:
             multiplications=self.scaled_sums,
             skipped=0,
         )
+
+
+def _table_additions(size: int) -> int:
+    """Give the fewest additions that build a table of every sum of `size` signed inputs."""
+    raise NotImplementedError

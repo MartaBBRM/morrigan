@@ -1,3 +1,4 @@
+# mypy: disable-error-code="call-arg, attr-defined"
 """Numbers far too long to write out still get Morrigan's own errors, with short messages."""
 
 from collections.abc import Callable
@@ -99,6 +100,18 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
         InvalidNumberError,
         f"bit must cost zero or more, not -{_SHOWN}",
     ),
+    "weights per lookup": (
+        lambda: Tensor(_ONE, outputs=1, scaled_sums=1).lut_operations(weights_per_lookup=_HUGE),
+        InvalidNumberError,
+        f"weights_per_lookup must be from 1 to 16, not {_SHOWN}",
+    ),
+    "cost of a lookup": (
+        lambda: Operations(
+            additions=0, subtractions=0, multiplications=0, skipped=0, lookups=1
+        ).energy(add=1, multiply=1, lookup=-_HUGE),
+        InvalidNumberError,
+        f"lookup must cost zero or more, not -{_SHOWN}",
+    ),
     "fewest bits": (
         lambda: least_bits(-_HUGE),
         InvalidNumberError,
@@ -127,7 +140,20 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(_CASES))
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            case,
+            marks=pytest.mark.xfail(
+                strict=True, raises=(TypeError, AttributeError, NotImplementedError)
+            ),
+        )
+        if case in {"weights per lookup", "cost of a lookup"}
+        else case
+        for case in sorted(_CASES)
+    ],
+)
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 
