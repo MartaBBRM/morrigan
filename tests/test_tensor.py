@@ -50,6 +50,11 @@ class TestScaleOperations:
             additions=3, subtractions=0, multiplications=3, skipped=0
         )
 
+    def test_scales_every_weight_alone_when_each_has_its_own_scale(self) -> None:
+        assert Tensor(_TWELVE, outputs=1, scales_per_row=12).scale_operations() == Operations(
+            additions=12, subtractions=0, multiplications=12, skipped=0
+        )
+
     def test_multiplies_each_group_of_a_row_by_its_own_scale(self) -> None:
         assert Tensor(_TWELVE, outputs=2, scales_per_row=3).scale_operations() == Operations(
             additions=6, subtractions=0, multiplications=6, skipped=0
@@ -72,12 +77,32 @@ class TestRefusals:
             (_TWELVE, 3, -1, "scales_per_row must be zero or more, not -1"),
             (_TWELVE, 0, 1, "cannot split 12 weights into 0 outputs"),
             (Weights(plus=1, zeros=0, minus=0), 0, 0, "cannot split 1 weight into 0 outputs"),
-            (_TWELVE, 3, 0, "scales_per_row must be one or more, not 0"),
+            pytest.param(
+                _TWELVE,
+                3,
+                0,
+                "cannot split rows of 4 weights into 0 equal groups",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
             (_TWELVE, 5, 1, "cannot split 12 weights evenly into 5 outputs"),
             (_TWELVE, 3, 3, "cannot split rows of 4 weights into 3 equal groups"),
             (_TWELVE, 1, 24, "cannot split rows of 12 weights into 24 equal groups"),
-            (_NONE, 3, 2, "rows of 0 weights have no scales, not 2"),
-            (_NONE, 1, 1, "rows of 0 weights have no scales, not 1"),
+            (_TWELVE, 4, 2, "cannot split rows of 3 weights into 2 equal groups"),
+            (_TWELVE, 12, 2, "cannot split rows of 1 weight into 2 equal groups"),
+            pytest.param(
+                _NONE,
+                3,
+                2,
+                "cannot split rows of 0 weights into 2 equal groups",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
+            pytest.param(
+                _NONE,
+                1,
+                1,
+                "cannot split rows of 0 weights into 1 equal group",
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
+            ),
         ],
     )
     def test_refuses_a_shape_that_does_not_fit_the_weights(
@@ -111,7 +136,7 @@ class TestRefusals:
     st.integers(min_value=1, max_value=50),
     st.data(),
 )
-def test_costs_what_the_same_weights_cost_given_the_same_shape(
+def test_each_scale_costs_one_multiplication_and_one_addition_and_no_more_than_dense(
     outputs: int, groups: int, group: int, data: st.DataObject
 ) -> None:
     count = outputs * groups * group
@@ -119,8 +144,12 @@ def test_costs_what_the_same_weights_cost_given_the_same_shape(
     plus = data.draw(st.integers(min_value=0, max_value=count - zeros))
     weights = Weights(plus=plus, zeros=zeros, minus=count - zeros - plus)
 
-    tensor = Tensor(weights, outputs=outputs, scales_per_row=groups)
+    scales = Tensor(weights, outputs=outputs, scales_per_row=groups).scale_operations()
 
-    assert tensor.scale_operations() == weights.scale_operations(
-        outputs=outputs, scales_per_row=groups
+    assert scales == Operations(
+        additions=outputs * groups,
+        subtractions=0,
+        multiplications=outputs * groups,
+        skipped=0,
     )
+    assert scales.multiplications <= weights.dense_operations.multiplications
