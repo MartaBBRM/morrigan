@@ -19,8 +19,10 @@ def _operations(additions: int, lookups: int) -> Operations:
 
 
 class TestLookups:
-    def test_counts_no_lookups_unless_given(self) -> None:
-        assert Operations(additions=1, subtractions=0, multiplications=0, skipped=0).lookups == 0
+    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
+    def test_asks_for_lookups_like_every_other_count(self) -> None:
+        with pytest.raises(TypeError, match="lookups"):
+            Operations(additions=1, subtractions=0, multiplications=0, skipped=0)
 
     def test_keeps_lookups_given(self) -> None:
         assert _operations(additions=1, lookups=3).lookups == 3
