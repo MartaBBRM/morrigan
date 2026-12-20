@@ -88,19 +88,24 @@ def pieces(file: BinaryIO, begin: int, length: int, name: str, step: int) -> Ite
     """Read `length` bytes of `file` from `begin`, a piece at a time.
 
     Each piece but the last is a whole number of `step` bytes, so a block never straddles
-    two pieces; `name` is the tensor the bytes belong to, for the message if the file
-    ends too soon.
+    two pieces, and every piece is as long as asked: a read that gives fewer bytes is
+    followed by more reads. `name` is the tensor the bytes belong to, for the message if
+    the file ends too soon.
     """
     file.seek(begin)
     most = max(1, CHUNK // step) * step
     left = length
     while left:
-        piece = file.read(min(left, most))
-        if not piece:
-            msg = f"the file ended before tensor {shown(name)} did"
-            raise InvalidFileError(msg)
+        wanted = min(left, most)
+        piece = file.read(wanted)
+        while len(piece) < wanted:
+            more = file.read(wanted - len(piece))
+            if not more:
+                msg = f"the file ended before tensor {shown(name)} did"
+                raise InvalidFileError(msg)
+            piece += more
         yield piece
-        left -= len(piece)
+        left -= wanted
 
 
 def tally(file: BinaryIO, begin: int, length: int, name: str) -> Counter[int]:

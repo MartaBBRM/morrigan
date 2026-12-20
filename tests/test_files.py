@@ -59,7 +59,6 @@ class _Trickling(io.BytesIO):
         return super().read(3 if size is None or size < 0 else min(size, 3))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 def test_reads_whole_pieces_from_a_file_that_gives_fewer_bytes_than_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
