@@ -27,6 +27,71 @@ class TestCountingOperations:
         assert str(caught.value) == "skipped must be zero or more, not -2"
 
 
+_TWELVE = Weights(plus=3, zeros=5, minus=4)
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+class TestScaledOperations:
+    def test_multiplies_each_output_by_one_scale_for_the_whole_tensor(self) -> None:
+        # 3 outputs of 4 weights, one scale: each output's sum is scaled and added once.
+        assert _TWELVE.scaled_operations(outputs=3, scales=1) == Operations(
+            additions=6, subtractions=4, multiplications=3, skipped=5
+        )
+
+    def test_multiplies_each_group_of_a_row_by_its_own_scale(self) -> None:
+        # 2 outputs of 6 weights, in 3 groups of 2: 6 scaled sums added to the outputs.
+        assert _TWELVE.scaled_operations(outputs=2, scales=3) == Operations(
+            additions=9, subtractions=4, multiplications=6, skipped=5
+        )
+
+    def test_scales_every_weight_alone_when_each_has_its_own_scale(self) -> None:
+        assert _TWELVE.scaled_operations(outputs=1, scales=12) == Operations(
+            additions=15, subtractions=4, multiplications=12, skipped=5
+        )
+
+    @pytest.mark.parametrize(
+        ("weights", "outputs", "scales", "message"),
+        [
+            (_TWELVE, 1, 0, "scales must be one or more, not 0"),
+            (_TWELVE, 0, 1, "cannot split 12 weights evenly into 0 outputs"),
+            (_TWELVE, 5, 1, "cannot split 12 weights evenly into 5 outputs"),
+            (
+                Weights(plus=1, zeros=0, minus=0),
+                2,
+                1,
+                "cannot split 1 weight evenly into 2 outputs",
+            ),
+            (_TWELVE, 3, 3, "cannot split rows of 4 weights evenly into 3 scales"),
+            (_TWELVE, 12, 2, "cannot split rows of 1 weight evenly into 2 scales"),
+            (_TWELVE, 12, 5, "cannot split rows of 1 weight evenly into 5 scales"),
+            (_TWELVE, 4, 2, "cannot split rows of 3 weights evenly into 2 scales"),
+            (_TWELVE, -1, 1, "outputs must be zero or more, not -1"),
+        ],
+    )
+    def test_refuses_outputs_and_scales_that_do_not_fit_the_weights(
+        self, weights: Weights, outputs: int, scales: int, message: str
+    ) -> None:
+        with pytest.raises(InvalidNumberError) as caught:
+            weights.scaled_operations(outputs=outputs, scales=scales)
+
+        assert str(caught.value) == message
+
+    @pytest.mark.parametrize(
+        ("outputs", "scales", "message"),
+        [
+            (True, 1, "outputs must be a whole number, not a bool"),
+            (3, 1.0, "scales must be a whole number, not float"),
+        ],
+    )
+    def test_refuses_outputs_and_scales_that_are_not_counts(
+        self, outputs: Any, scales: Any, message: str
+    ) -> None:
+        with pytest.raises(TypeError) as caught:
+            _TWELVE.scaled_operations(outputs=outputs, scales=scales)
+
+        assert str(caught.value) == message
+
+
 class TestEnergy:
     def test_charges_additions_subtractions_and_multiplications(self) -> None:
         operations = Operations(additions=3, subtractions=2, multiplications=4, skipped=5)
@@ -103,3 +168,27 @@ def test_ternary_weights_never_cost_more_than_ordinary_ones(
     ordinary = weights.dense_operations.energy(add=add, multiply=multiply)
 
     assert ternary <= ordinary
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+@given(
+    st.integers(min_value=1, max_value=50),
+    st.integers(min_value=1, max_value=50),
+    st.integers(min_value=1, max_value=50),
+    st.data(),
+)
+def test_scales_add_one_multiplication_and_one_addition_each_and_no_more_than_dense(
+    outputs: int, groups: int, group: int, data: st.DataObject
+) -> None:
+    count = outputs * groups * group
+    zeros = data.draw(st.integers(min_value=0, max_value=count))
+    plus = data.draw(st.integers(min_value=0, max_value=count - zeros))
+    weights = Weights(plus=plus, zeros=zeros, minus=count - zeros - plus)
+
+    scaled = weights.scaled_operations(outputs=outputs, scales=groups)
+    plain = weights.operations
+
+    assert scaled.multiplications == outputs * groups
+    assert scaled.additions == plain.additions + outputs * groups
+    assert (scaled.subtractions, scaled.skipped) == (plain.subtractions, plain.skipped)
+    assert scaled.multiplications <= weights.dense_operations.multiplications

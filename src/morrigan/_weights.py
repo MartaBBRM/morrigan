@@ -196,6 +196,10 @@ class Weights:
             additions=self.plus, subtractions=self.minus, multiplications=0, skipped=self.zeros
         )
 
+    def scaled_operations(self, *, outputs: int, scales: int) -> Operations:
+        """Return what one input costs to pass through these weights and their scales."""
+        raise NotImplementedError
+
     @property
     def dense_operations(self) -> Operations:
         """What one input would cost to pass through as many ordinary weights.
