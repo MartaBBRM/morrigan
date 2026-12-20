@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, BinaryIO
 
 from morrigan._errors import InvalidFileError, NotTernaryError
 from morrigan._weights import Weights
+from morrigan._words import amount
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -53,11 +54,6 @@ def _without_waiting(path: str, flags: int) -> int:
     tested reliably, as it needs another process to win a race.
     """
     return os.open(path, flags | _WITHOUT_WAITING)
-
-
-def amount(count: int, unit: str) -> str:
-    """Write a number of things for a message: 1 byte, 2 bytes, 1 weight, 2 weights."""
-    return f"1 {unit}" if count == 1 else f"{count} {unit}s"
 
 
 def beyond_the_data(name: str, size: int) -> InvalidFileError:

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
 from morrigan._errors import InvalidFileError
 from morrigan._files import (
-    amount,
     begins_inside,
     beyond_the_data,
     count_packed,
@@ -17,6 +16,7 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
+from morrigan._words import amount
 
 if TYPE_CHECKING:
     import os

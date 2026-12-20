@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 from morrigan._errors import InvalidFileError
 from morrigan._files import (
     add_up,
-    amount,
     begins_inside,
     beyond_the_data,
     count_packed,
@@ -23,6 +22,7 @@ from morrigan._files import (
 )
 from morrigan._packing import PQ2_0, PTQ1_0, Q2_0, TQ1_0, TQ2_0, Packing
 from morrigan._weights import Weights
+from morrigan._words import amount
 
 if TYPE_CHECKING:
     from collections.abc import Callable
