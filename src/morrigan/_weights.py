@@ -236,6 +236,10 @@ class Weights:
             skipped=self.zeros,
         )
 
+    def scale_operations(self, *, outputs: int, scales_per_row: int) -> Operations:
+        """Return what the scales of these weights cost for one input."""
+        raise NotImplementedError
+
     @property
     def dense_operations(self) -> Operations:
         """What one input would cost to pass through as many ordinary weights.
