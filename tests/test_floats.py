@@ -161,7 +161,6 @@ class TestCounting:
 
 
 class TestMemory:
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_reads_a_long_row_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -180,7 +179,6 @@ class TestMemory:
         assert counted["w"].scaled_sums == 1
         assert peak < 1_000_000
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_gives_up_on_many_different_values_without_tallying_them_all(
         self, tmp_path: Path
     ) -> None:
