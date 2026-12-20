@@ -365,7 +365,9 @@ to the arithmetic of the weights:
 ```python
 >>> from morrigan import Operations
 >>> def scales(count):
-...     return Operations(additions=count, subtractions=0, multiplications=count, skipped=0)
+...     return Operations(
+...         additions=count, subtractions=0, multiplications=count, skipped=0, lookups=0
+...     )
 >>> [
 ...     f"{float(scales(count).energy(**fp16) / weights.operations.energy(**int8)):.0%}"
 ...     for count, weights in ((683_520, model), (14_688_256, bonsai))

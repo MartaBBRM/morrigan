@@ -40,7 +40,7 @@ class Operations:
     `Tensor.lut_operations`, also read from those tables: `lookups`.
 
     Example:
-        >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
+        >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5, lookups=0)
         Operations(additions=2, subtractions=1, multiplications=0, skipped=5, lookups=0)
 
     """
@@ -49,7 +49,7 @@ class Operations:
     subtractions: int
     multiplications: int
     skipped: int
-    lookups: int = 0
+    lookups: int
 
     def __post_init__(self) -> None:
         """Read every count as a whole number of zero or more."""
@@ -66,7 +66,9 @@ class Operations:
         exactly.
 
         Example:
-            >>> ops = Operations(additions=2, subtractions=1, multiplications=4, skipped=0)
+            >>> ops = Operations(
+            ...     additions=2, subtractions=1, multiplications=4, skipped=0, lookups=0
+            ... )
             >>> ops.energy(add=1, multiply=10)
             Fraction(43, 1)
 
@@ -213,7 +215,11 @@ class Weights:
 
         """
         return Operations(
-            additions=self.plus, subtractions=self.minus, multiplications=0, skipped=self.zeros
+            additions=self.plus,
+            subtractions=self.minus,
+            multiplications=0,
+            skipped=self.zeros,
+            lookups=0,
         )
 
     @property
@@ -226,7 +232,7 @@ class Weights:
 
         """
         return Operations(
-            additions=self.count, subtractions=0, multiplications=self.count, skipped=0
+            additions=self.count, subtractions=0, multiplications=self.count, skipped=0, lookups=0
         )
 
 
@@ -313,7 +319,7 @@ class Tensor:
             )
             raise InvalidNumberError(msg)
         if not self.weights.count:
-            return Operations(additions=0, subtractions=0, multiplications=0, skipped=0)
+            return Operations(additions=0, subtractions=0, multiplications=0, skipped=0, lookups=0)
         # Weights other than none come with one output or more.
         row = self.weights.count // self.outputs
         whole_groups, rest = divmod(row, size)
@@ -340,6 +346,7 @@ class Tensor:
             subtractions=0,
             multiplications=self.scaled_sums,
             skipped=0,
+            lookups=0,
         )
 
 

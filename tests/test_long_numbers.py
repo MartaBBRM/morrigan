@@ -24,7 +24,7 @@ from morrigan import (
 _HUGE = 10**5000
 _SHOWN = "10000000…00000000 (5001 digits)"
 _ONE = Weights(plus=1, zeros=0, minus=0)
-_NONE = Operations(additions=1, subtractions=0, multiplications=0, skipped=0)
+_NONE = Operations(additions=1, subtractions=0, multiplications=0, skipped=0, lookups=0)
 
 
 class _Proxy:
@@ -50,7 +50,9 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
         f"plus must be zero or more, not -{_SHOWN}",
     ),
     "operations": (
-        lambda: Operations(additions=-_HUGE, subtractions=0, multiplications=0, skipped=0),
+        lambda: Operations(
+            additions=-_HUGE, subtractions=0, multiplications=0, skipped=0, lookups=0
+        ),
         InvalidNumberError,
         f"additions must be zero or more, not -{_SHOWN}",
     ),

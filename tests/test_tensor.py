@@ -68,7 +68,7 @@ class TestTensor:
 class TestScaleOperations:
     def test_multiplies_and_adds_once_for_each_scaled_sum(self) -> None:
         assert Tensor(_TWELVE, outputs=2, scaled_sums=6).scale_operations() == Operations(
-            additions=6, subtractions=0, multiplications=6, skipped=0
+            additions=6, subtractions=0, multiplications=6, skipped=0, lookups=0
         )
 
     def test_scales_the_sum_of_every_output_with_one_scale_for_the_tensor(self) -> None:
@@ -79,7 +79,7 @@ class TestScaleOperations:
 
     def test_costs_nothing_without_scaled_sums(self) -> None:
         assert Tensor(_ZEROS, outputs=3, scaled_sums=0).scale_operations() == Operations(
-            additions=0, subtractions=0, multiplications=0, skipped=0
+            additions=0, subtractions=0, multiplications=0, skipped=0, lookups=0
         )
 
 
@@ -148,5 +148,7 @@ def test_each_scaled_sum_costs_one_multiplication_and_one_addition_and_no_more_t
 
     operations = Tensor(weights, outputs=outputs, scaled_sums=sums).scale_operations()
 
-    assert operations == Operations(additions=sums, subtractions=0, multiplications=sums, skipped=0)
+    assert operations == Operations(
+        additions=sums, subtractions=0, multiplications=sums, skipped=0, lookups=0
+    )
     assert operations.multiplications <= weights.dense_operations.multiplications

@@ -84,7 +84,7 @@ def test_a_proxy_of_a_weight_is_read_through_itself(one: Any) -> None:
     ],
 )
 def test_a_proxy_of_a_cost_is_read_through_itself(cost: Any) -> None:
-    operations = Operations(additions=2, subtractions=0, multiplications=0, skipped=0)
+    operations = Operations(additions=2, subtractions=0, multiplications=0, skipped=0, lookups=0)
 
     assert operations.energy(add=_Proxy(cost), multiply=0) == 2 * Fraction(cost)
 
