@@ -27,9 +27,9 @@ the weights you give it:
 >>> weights
 Weights(plus=2, zeros=4, minus=2)
 >>> weights.operations
-Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
+Operations(additions=2, subtractions=2, multiplications=0, skipped=4, lookups=0)
 >>> weights.dense_operations
-Operations(additions=8, subtractions=0, multiplications=8, skipped=0)
+Operations(additions=8, subtractions=0, multiplications=8, skipped=0, lookups=0)
 
 ```
 

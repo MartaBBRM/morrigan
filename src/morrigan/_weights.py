@@ -15,6 +15,10 @@ from morrigan._words import amount, as_given, number
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
+# The most weights a lookup may cover: a table of 3**16 sums, over 43 million, is far
+# larger than any kernel's, and the bound keeps the counts quick.
+MOST_WEIGHTS_PER_LOOKUP = 16
+
 
 def _cost(value: Number, name: str) -> Fraction:
     """Read a cost the caller gives: an exact number of zero or more, in any unit."""
@@ -32,11 +36,12 @@ class Operations:
     Each output starts from zero and every weight adds its share to it: a weight of 1
     adds the input, -1 subtracts it and 0 is skipped. An ordinary weight multiplies the
     input and adds the product. Scaling the outputs afterwards is counted apart, by
-    `Tensor.scale_operations`.
+    `Tensor.scale_operations`. Kernels that look sums up in tables, counted by
+    `Tensor.lut_operations`, also read from those tables: `lookups`.
 
     Example:
         >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
-        Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
+        Operations(additions=2, subtractions=1, multiplications=0, skipped=5, lookups=0)
 
     """
 
@@ -44,17 +49,21 @@ class Operations:
     subtractions: int
     multiplications: int
     skipped: int
+    lookups: int = 0
 
     def __post_init__(self) -> None:
         """Read every count as a whole number of zero or more."""
-        for name in ("additions", "subtractions", "multiplications", "skipped"):
+        for name in ("additions", "subtractions", "multiplications", "skipped", "lookups"):
             object.__setattr__(self, name, whole(getattr(self, name), name))
 
-    def energy(self, *, add: Number, multiply: Number) -> Fraction:
+    def energy(self, *, add: Number, multiply: Number, lookup: Number | None = None) -> Fraction:
         """Return the energy of these operations, given what one of each costs.
 
         A subtraction costs what an addition does, and a skipped weight costs nothing.
-        The costs are yours to give, in any unit; the result is in that unit, exactly.
+        A lookup costs what you give for it, which these operations need only if they
+        have lookups: its cost depends on where the table is kept, so it is never taken
+        as zero. The costs are yours to give, in any unit; the result is in that unit,
+        exactly.
 
         Example:
             >>> ops = Operations(additions=2, subtractions=1, multiplications=4, skipped=0)
@@ -64,7 +73,15 @@ class Operations:
         """
         per_add = _cost(add, "add")
         per_multiply = _cost(multiply, "multiply")
-        return (self.additions + self.subtractions) * per_add + self.multiplications * per_multiply
+        energy = (
+            self.additions + self.subtractions
+        ) * per_add + self.multiplications * per_multiply
+        if lookup is not None:
+            energy += self.lookups * _cost(lookup, "lookup")
+        elif self.lookups:
+            msg = "these operations have lookups: give lookup, what one costs"
+            raise TypeError(msg)
+        return energy
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +209,7 @@ class Weights:
 
         Example:
             >>> Weights(plus=2, zeros=4, minus=2).operations
-            Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
+            Operations(additions=2, subtractions=2, multiplications=0, skipped=4, lookups=0)
 
         """
         return Operations(
@@ -205,7 +222,7 @@ class Weights:
 
         Example:
             >>> Weights(plus=2, zeros=4, minus=2).dense_operations
-            Operations(additions=8, subtractions=0, multiplications=8, skipped=0)
+            Operations(additions=8, subtractions=0, multiplications=8, skipped=0, lookups=0)
 
         """
         return Operations(
@@ -230,9 +247,9 @@ class Tensor:
     Example:
         >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scaled_sums=4)
         >>> tensor.weights.operations
-        Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
+        Operations(additions=2, subtractions=2, multiplications=0, skipped=4, lookups=0)
         >>> tensor.scale_operations()
-        Operations(additions=4, subtractions=0, multiplications=4, skipped=0)
+        Operations(additions=4, subtractions=0, multiplications=4, skipped=0, lookups=0)
 
     """
 
@@ -268,8 +285,48 @@ class Tensor:
             raise InvalidNumberError(msg)
 
     def lut_operations(self, *, weights_per_lookup: int) -> Operations:
-        """Return what one input costs through a kernel that looks sums up in tables."""
-        raise NotImplementedError
+        """Return what one input costs through a kernel that looks sums up in tables.
+
+        Such a kernel splits each row into groups of `weights_per_lookup` weights, the
+        last one shorter if the row does not divide, and reads the sum of each group
+        times its inputs from a table: one lookup for each group of each output, added to
+        the output, which starts from zero. Zeros are not skipped: a group of zeros is
+        looked up too. Before that, it builds a table for each group of inputs, shared by
+        every row. A group of g weights has 3**g sums: zero is free, half are the other
+        half negated, which a kernel gets by subtracting instead of adding, and g are an
+        input itself. Each of the others needs an addition, and one is enough, as each is
+        a smaller one plus or minus an input: (3**g - 1) / 2 - g additions a table, the
+        fewest any kernel needs. Kernels can use more. Additions and subtractions are
+        both counted as additions; scaling is counted apart, by `scale_operations`.
+
+        Example:
+            >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scaled_sums=2)
+            >>> tensor.lut_operations(weights_per_lookup=2)
+            Operations(additions=8, subtractions=0, multiplications=0, skipped=0, lookups=4)
+
+        """
+        size = whole(weights_per_lookup, "weights_per_lookup")
+        if not 1 <= size <= MOST_WEIGHTS_PER_LOOKUP:
+            msg = (
+                f"weights_per_lookup must be from 1 to {MOST_WEIGHTS_PER_LOOKUP},"
+                f" not {number(size)}"
+            )
+            raise InvalidNumberError(msg)
+        if not self.weights.count:
+            return Operations(additions=0, subtractions=0, multiplications=0, skipped=0)
+        # Weights other than none come with one output or more.
+        row = self.weights.count // self.outputs
+        whole_groups, rest = divmod(row, size)
+        groups = whole_groups + (1 if rest else 0)
+        lookups = self.outputs * groups
+        tables = whole_groups * _table_additions(size) + _table_additions(rest)
+        return Operations(
+            additions=lookups + tables,
+            subtractions=0,
+            multiplications=0,
+            skipped=0,
+            lookups=lookups,
+        )
 
     def scale_operations(self) -> Operations:
         """Return what the scales of this tensor cost for one input.
@@ -288,4 +345,6 @@ class Tensor:
 
 def _table_additions(size: int) -> int:
     """Give the fewest additions that build a table of every sum of `size` signed inputs."""
-    raise NotImplementedError
+    # Typed apart: a power of an int with an exponent that might be negative is no int.
+    sums: int = 3**size
+    return (sums - 1) // 2 - size

@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg, attr-defined"
 import itertools
 from fractions import Fraction
 from typing import Any
@@ -9,10 +8,6 @@ from hypothesis import strategies as st
 
 from morrigan import InvalidNumberError, Operations, Tensor, Weights
 from morrigan._weights import _table_additions
-
-pytestmark = pytest.mark.xfail(
-    strict=True, raises=(TypeError, AttributeError, NotImplementedError, AssertionError)
-)
 
 _TWELVE = Weights(plus=3, zeros=5, minus=4)
 

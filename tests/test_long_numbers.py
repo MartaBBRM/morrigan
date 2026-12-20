@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg, attr-defined"
 """Numbers far too long to write out still get Morrigan's own errors, with short messages."""
 
 from collections.abc import Callable
@@ -140,20 +139,7 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            case,
-            marks=pytest.mark.xfail(
-                strict=True, raises=(TypeError, AttributeError, NotImplementedError)
-            ),
-        )
-        if case in {"weights per lookup", "cost of a lookup"}
-        else case
-        for case in sorted(_CASES)
-    ],
-)
+@pytest.mark.parametrize("case", sorted(_CASES))
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 
