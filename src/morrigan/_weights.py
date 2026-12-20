@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Self
 
 from morrigan._errors import InvalidNumberError, NotTernaryError
-from morrigan._numbers import Number, exact, is_really, whole
+from morrigan._numbers import Number, exact, integer, is_really, whole
 from morrigan._packing import Packing, least_bits
 from morrigan._words import amount
 
@@ -27,9 +27,9 @@ def _cost(value: Number, name: str) -> Fraction:
 
 def _one_or_more(value: int, name: str) -> int:
     """Read a count that must be one or more."""
-    count = whole(value, name)
-    if count == 0:
-        msg = f"{name} must be one or more, not 0"
+    count = integer(value, name)
+    if count < 1:
+        msg = f"{name} must be one or more, not {count}"
         raise InvalidNumberError(msg)
     return count
 

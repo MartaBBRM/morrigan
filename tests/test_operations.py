@@ -54,20 +54,8 @@ class TestScaleOperations:
         [
             (_TWELVE, 0, 1, "outputs must be one or more, not 0"),
             (_TWELVE, 1, 0, "scales_per_row must be one or more, not 0"),
-            pytest.param(
-                _TWELVE,
-                -1,
-                1,
-                "outputs must be one or more, not -1",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
-            ),
-            pytest.param(
-                _TWELVE,
-                3,
-                -2,
-                "scales_per_row must be one or more, not -2",
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError),
-            ),
+            (_TWELVE, -1, 1, "outputs must be one or more, not -1"),
+            (_TWELVE, 3, -2, "scales_per_row must be one or more, not -2"),
             (_TWELVE, 5, 1, "cannot split 12 weights evenly into 5 outputs"),
             (
                 Weights(plus=1, zeros=0, minus=0),
