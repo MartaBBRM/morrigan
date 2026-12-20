@@ -21,7 +21,7 @@ from morrigan._files import (
     shown,
 )
 from morrigan._packing import PQ2_0, PTQ1_0, Q2_0, TQ1_0, TQ2_0, Packing
-from morrigan._weights import Weights
+from morrigan._weights import Tensor, Weights
 from morrigan._words import amount
 
 if TYPE_CHECKING:
@@ -173,7 +173,7 @@ _I2_S_WEIGHTS_PER_BYTE = 4
 _I2_S_SCALE = 32
 
 
-def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
+def read_gguf(path: str | os.PathLike[str]) -> dict[str, Tensor]:
     """Count the ternary weights in every tensor of a GGUF file in a type that can hold them.
 
     Six types are counted. TQ2_0 is llama.cpp's type of 2 bits a weight; TQ1_0 and PTQ1_0,
@@ -186,13 +186,16 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
     counted as ternary, whether or not it was trained to be; the code for 2 can only come
     from another program. Weights are counted as they are stored: the scales, one for each
     block or one for the whole tensor in I2_S, are not read, and a scale of zero still
-    leaves the weights it multiplies counted as stored. bitnet.cpp puts the weights of a
-    byte in a different order on different machines; for counting them, which ones they are
-    does not matter. Other tensors, such as embeddings and norms, are left out, and so are
-    types that other programs number differently, among them bitnet.cpp's TL1. Types 42, 142
-    and 143 are read as Q2_0, PQ2_0 and PTQ1_0, though other programs gave those numbers to
-    other types: bitnet.cpp to TL2, and ik_llama.cpp in 2024 to IQ2_TN and IQ1_TN. A large
-    tensor of those is refused, but a small one can be counted in the wrong layout.
+    leaves the weights it multiplies counted as stored. Each tensor comes with its number of
+    outputs, as GGUF gives the length of a row first and the number of rows after it, and
+    with its scales in each row: one for each block, or one in I2_S. bitnet.cpp puts the
+    weights of a byte in a different order on different machines; for counting them, which
+    ones they are does not matter. Other tensors, such as embeddings and norms, are left
+    out, and so are types that other programs number differently, among them bitnet.cpp's
+    TL1. Types 42, 142 and 143 are read as Q2_0, PQ2_0 and PTQ1_0, though other programs
+    gave those numbers to other types: bitnet.cpp to TL2, and ik_llama.cpp in 2024 to IQ2_TN
+    and IQ1_TN. A large tensor of those is refused, but a small one can be counted in the
+    wrong layout.
 
     Only version 3 of GGUF, little-endian, is read. A damaged or malformed file raises
     InvalidFileError, and a byte with the code for 2 raises NotTernaryError.
@@ -211,8 +214,8 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> data = bytes([0b01_00_01_10, 0b01_01_00_10]) + struct.pack("<f", 1.0) + bytes(28)
         >>> with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as file:
         ...     _ = file.write(header + padding + data)
-        >>> read_gguf(file.name)
-        {'layer.weight': Weights(plus=2, zeros=4, minus=2)}
+        >>> read_gguf(file.name)["layer.weight"]
+        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=1, scales_per_row=1)
         >>> import os; os.remove(file.name)
 
     """
@@ -227,7 +230,15 @@ def read_gguf(path: str | os.PathLike[str]) -> dict[str, Weights]:
         tensors = _read_tensors(header, tensor_count)
         start = _padded(file.tell(), alignment)
         _check_layout(tensors, alignment, max(0, size - start))
-        return {tensor.name: _count(file, start, tensor) for tensor in tensors if tensor.counted}
+        return {
+            tensor.name: Tensor(
+                _count(file, start, tensor),
+                outputs=tensor.outputs,
+                scales_per_row=tensor.scales_per_row,
+            )
+            for tensor in tensors
+            if tensor.counted
+        }
 
 
 class _Header:
@@ -379,6 +390,15 @@ class _Tensor(NamedTuple):
     kind: int
     weights: int
     offset: int
+    outputs: int
+    row: int
+
+    @property
+    def scales_per_row(self) -> int:
+        """Tell how many scales each row of a counted tensor has: none in an empty row."""
+        if self.kind in _BLOCKS:
+            return self.row // _BLOCKS[self.kind].weights
+        return 1 if self.row else 0
 
     @property
     def counted(self) -> bool:
@@ -423,21 +443,21 @@ def _described(name: str, shape: list[int], kind: int, offset: int) -> _Tensor:
     if any(length > _LARGEST_DIMENSION for length in shape):
         msg = f"tensor {shown(name)} has a dimension of 2**63 or more"
         raise InvalidFileError(msg)
-    weights = 1
-    for length in shape:
-        weights *= length
-    if kind in _BLOCKS:
-        row = shape[0] if shape else 1
-        if row % _BLOCKS[kind].weights:
-            msg = (
-                f"tensor {shown(name)} has rows of {amount(row, 'weight')},"
-                f" not whole blocks of {_BLOCKS[kind].weights}"
-            )
-            raise InvalidFileError(msg)
+    row = shape[0] if shape else 1
+    outputs = 1
+    for length in shape[1:]:
+        outputs *= length
+    weights = row * outputs
+    if kind in _BLOCKS and row % _BLOCKS[kind].weights:
+        msg = (
+            f"tensor {shown(name)} has rows of {amount(row, 'weight')},"
+            f" not whole blocks of {_BLOCKS[kind].weights}"
+        )
+        raise InvalidFileError(msg)
     if kind == _I2_S and weights % _I2_S_WEIGHTS_PER_BYTE:
         msg = f"tensor {shown(name)} has a number of weights that is not a multiple of 4"
         raise InvalidFileError(msg)
-    return _Tensor(name=name, kind=kind, weights=weights, offset=offset)
+    return _Tensor(name=name, kind=kind, weights=weights, offset=offset, outputs=outputs, row=row)
 
 
 def _padded(place: int, alignment: int) -> int:

@@ -6,8 +6,6 @@ from hypothesis import strategies as st
 
 from morrigan import InvalidNumberError, Operations, Tensor, Weights
 
-pytestmark = pytest.mark.xfail(strict=True, raises=NotImplementedError)
-
 _TWELVE = Weights(plus=3, zeros=5, minus=4)
 _NONE = Weights(plus=0, zeros=0, minus=0)
 

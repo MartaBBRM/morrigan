@@ -13,6 +13,12 @@ import morrigan._files
 import morrigan._gguf
 from morrigan import InvalidFileError, NotTernaryError, Tensor, Weights, read_gguf
 
+
+def _counts(tensors: dict[str, Tensor]) -> dict[str, Weights]:
+    """Keep only the counts of each tensor, for tests about counting."""
+    return {name: tensor.weights for name, tensor in tensors.items()}
+
+
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
 
 _TQ1_0, _TQ2_0, _I2_S, _Q2_0, _PQ2_0, _PTQ1_0, _F32 = 34, 35, 36, 42, 142, 143, 0
@@ -140,7 +146,6 @@ def _ptq1_0(weights: Sequence[int]) -> bytes:
     return _trit_blocks(weights, [16, 8], 2)
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, NotImplementedError))
 class TestShapes:
     @pytest.mark.parametrize(
         ("shape", "kind", "data", "expected"),
@@ -167,8 +172,8 @@ class TestShapes:
 
         tensor = read_gguf(path)["w"]
 
-        assert (tensor.outputs, tensor.scales_per_row) == expected  # type: ignore[attr-defined]  # until the readers give tensors
-        assert tensor.weights.count == expected[0] * shape[0]  # type: ignore[attr-defined]  # until the readers give tensors
+        assert (tensor.outputs, tensor.scales_per_row) == expected
+        assert tensor.weights.count == expected[0] * shape[0]
 
     @pytest.mark.parametrize(
         ("shape", "kind", "outputs", "scales_per_row"),
@@ -184,7 +189,7 @@ class TestShapes:
     ) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", shape, kind, 0)]))
 
-        assert read_gguf(path) == {  # type: ignore[comparison-overlap]  # until the readers give tensors
+        assert read_gguf(path) == {
             "w": Tensor(
                 Weights(plus=0, zeros=0, minus=0), outputs=outputs, scales_per_row=scales_per_row
             )
@@ -196,34 +201,34 @@ class TestCounting:
         data = _i2_s(bytes([_ONE_ZERO_MINUS_ZERO, _FOUR_ZEROS]))
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [8], _I2_S, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=1, zeros=6, minus=1)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=1, zeros=6, minus=1)}
 
     def test_counts_a_tq2_0_tensor(self, tmp_path: Path) -> None:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ2_0, 0)], _tq2_0(packed)))
 
-        assert read_gguf(path) == {"w": Weights(plus=64, zeros=128, minus=64)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=64, zeros=128, minus=64)}
 
     def test_counts_a_tq2_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 64 + bytes([_FOUR_ZEROS]) * 128
         data = _tq2_0(packed)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256, 3], _TQ2_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=64, zeros=640, minus=64)}
 
     def test_counts_a_tq1_0_tensor(self, tmp_path: Path) -> None:
         # The weights packed five to a byte, then the 16 packed four to a byte.
         weights = [1] * 100 + [0] * 100 + [-1] * 40 + [-1] * 10 + [1] * 6
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], _tq1_0(weights)))
 
-        assert read_gguf(path) == {"w": Weights(plus=106, zeros=100, minus=50)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=106, zeros=100, minus=50)}
 
     def test_counts_a_ptq1_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
         weights = ([1] * 120 + [-1] * 8) + ([0] * 120 + [1] * 8)
         data = _ptq1_0(weights)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [128, 2], _PTQ1_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=128, zeros=120, minus=8)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=128, zeros=120, minus=8)}
 
     def test_finds_the_byte_size_of_tq1_0_and_ptq1_0(self, tmp_path: Path) -> None:
         # 16 blocks of TQ1_0 take 864 bytes and 8 of PTQ1_0 take 224, both multiples of
@@ -239,7 +244,7 @@ class TestCounting:
         data = _tq1_0(first) + _ptq1_0(second) + _ONE_DATA
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "a": Weights(plus=1024, zeros=2048, minus=1024),
             "b": Weights(plus=512, zeros=256, minus=256),
             "c": Weights(plus=0, zeros=4, minus=0),
@@ -255,7 +260,7 @@ class TestCounting:
         data = bytes([0x80]) * 54 + bytes(10) + _ONE_DATA
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "w": Weights(plus=0, zeros=256, minus=0),
             "c": Weights(plus=0, zeros=4, minus=0),
         }
@@ -264,14 +269,14 @@ class TestCounting:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 16
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [64], _Q2_0, 0)], _q2_0(packed)))
 
-        assert read_gguf(path) == {"w": Weights(plus=16, zeros=32, minus=16)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=16, zeros=32, minus=16)}
 
     def test_counts_a_pq2_0_tensor_of_several_blocks(self, tmp_path: Path) -> None:
         packed = bytes([_ONE_ZERO_MINUS_ZERO]) * 32 + bytes([_FOUR_ZEROS]) * 32
         data = _pq2_0(packed)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [128, 2], _PQ2_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=32, zeros=192, minus=32)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=32, zeros=192, minus=32)}
 
     def test_finds_the_byte_size_of_q2_0_and_pq2_0(self, tmp_path: Path) -> None:
         # 16 blocks of Q2_0 take 288 bytes and 16 of PQ2_0 take 544, both multiples of the
@@ -286,7 +291,7 @@ class TestCounting:
         data = _q2_0(first) + _pq2_0(second) + _ONE_DATA
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "a": Weights(plus=256, zeros=512, minus=256),
             "b": Weights(plus=256, zeros=1536, minus=256),
             "c": Weights(plus=0, zeros=4, minus=0),
@@ -304,7 +309,7 @@ class TestCounting:
         data = bytes(32) + first + bytes(31) + bytes(32) + second
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "first": Weights(plus=0, zeros=4, minus=0),
             "second": Weights(plus=64, zeros=128, minus=64),
         }
@@ -319,13 +324,13 @@ class TestCounting:
     def test_counts_nothing_in_a_file_without_tensors(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([]))
 
-        assert read_gguf(path) == {}
+        assert _counts(read_gguf(path)) == {}
 
     def test_counts_an_empty_i2_s_tensor_which_takes_no_bytes(self, tmp_path: Path) -> None:
         tensors = [_tensor("empty", [0, 8], _I2_S, 0), _tensor("w", [4], _I2_S, 0)]
         path = _write(tmp_path / "m.gguf", _gguf(tensors, _i2_s(bytes([_FOUR_ZEROS]))))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "empty": Weights(plus=0, zeros=0, minus=0),
             "w": Weights(plus=0, zeros=4, minus=0),
         }
@@ -333,7 +338,7 @@ class TestCounting:
     def test_reads_a_tensor_of_four_dimensions(self, tmp_path: Path) -> None:
         content = _gguf([_tensor("w", [1, 2, 1, 2], _I2_S, 0)], _i2_s(bytes([_FOUR_ZEROS])))
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {
             "w": Weights(plus=0, zeros=4, minus=0)
         }
 
@@ -344,7 +349,7 @@ class TestCounting:
         content = _gguf(tensors, data, entries=[alignment], alignment=64)
         path = _write(tmp_path / "m.gguf", content)
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "a": Weights(plus=0, zeros=4, minus=0),
             "b": Weights(plus=1, zeros=2, minus=1),
         }
@@ -373,7 +378,7 @@ class TestCounting:
         content = _gguf([_tensor("w", [4], _I2_S, 0)], _i2_s(bytes([_FOUR_ZEROS])), entries=entries)
         path = _write(tmp_path / "m.gguf", content)
 
-        assert read_gguf(path) == {"w": Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=0, zeros=4, minus=0)}
 
     @pytest.mark.parametrize(
         "last",
@@ -392,26 +397,26 @@ class TestCounting:
         # No padding and no data: the file ends with the last byte of its last value.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + last
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {}
 
     def test_reads_metadata_entries_that_end_the_file(self, tmp_path: Path) -> None:
         # 14 bytes each, the fewest an entry takes: a key of 1 byte and a value of 1.
         entries = _entry("a", _UINT8, b"\x01") + _entry("b", _UINT8, b"\x02")
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + entries
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {}
 
     @pytest.mark.parametrize("length", [1, 65_535])
     def test_reads_a_key_as_long_as_gguf_allows(self, tmp_path: Path, length: int) -> None:
         content = _gguf([], entries=[_entry("k" * length, _UINT8, b"\x01")])
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {}
 
     def test_reads_a_tensor_name_as_long_as_gguf_allows(self, tmp_path: Path) -> None:
         name = "n" * 64
         content = _gguf([_tensor(name, [4], _I2_S, 0)], _ONE_DATA)
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {
             name: Weights(plus=0, zeros=4, minus=0)
         }
 
@@ -419,13 +424,13 @@ class TestCounting:
         # A tensor of a type Morrigan does not read: only its shape is checked.
         content = _gguf([_tensor("w", [2**63 - 1], _F32, 0)])
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {}
 
     def test_reads_a_tensor_description_that_ends_the_file(self, tmp_path: Path) -> None:
         # 24 bytes, the fewest a description takes, of a tensor that is not counted.
         content = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + _tensor("", [], _F32, 0)
 
-        assert read_gguf(_write(tmp_path / "m.gguf", content)) == {}
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", content))) == {}
 
     def test_accepts_an_alignment_of_1(self, tmp_path: Path) -> None:
         alignment = _entry("general.alignment", _UINT32, struct.pack("<I", 1))
@@ -433,7 +438,7 @@ class TestCounting:
         data = _i2_s(bytes([_FOUR_ZEROS])) * 2
         path = _write(tmp_path / "m.gguf", _gguf(tensors, data, entries=[alignment], alignment=1))
 
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "a": Weights(plus=0, zeros=4, minus=0),
             "b": Weights(plus=0, zeros=4, minus=0),
         }
@@ -446,7 +451,7 @@ class TestCounting:
         data = _tq1_0(weights)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [768], _TQ1_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=256, zeros=256, minus=256)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=256, zeros=256, minus=256)}
 
     def test_reads_a_large_tensor_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -457,7 +462,7 @@ class TestCounting:
         data = _tq2_0(packed)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [768], _TQ2_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=64, zeros=640, minus=64)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=64, zeros=640, minus=64)}
 
     def test_reads_a_whole_block_even_when_pieces_are_smaller(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -467,12 +472,12 @@ class TestCounting:
         data = _tq2_0(packed)
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [512], _TQ2_0, 0)], data))
 
-        assert read_gguf(path) == {"w": Weights(plus=64, zeros=384, minus=64)}
+        assert _counts(read_gguf(path)) == {"w": Weights(plus=64, zeros=384, minus=64)}
 
     def test_accepts_a_path_given_as_text(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([]))
 
-        assert read_gguf(str(path)) == {}
+        assert _counts(read_gguf(str(path))) == {}
 
 
 _WEIGHTS = st.sampled_from([-1, 0, 1])
@@ -485,7 +490,7 @@ def test_counts_every_q2_0_weight_once(weights: list[int]) -> None:
         tensor = _tensor("w", [len(weights)], _Q2_0, 0)
         path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=128, max_size=512).map(lambda w: w[: len(w) // 128 * 128]))
@@ -495,7 +500,7 @@ def test_counts_every_pq2_0_weight_once(weights: list[int]) -> None:
         tensor = _tensor("w", [len(weights)], _PQ2_0, 0)
         path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
@@ -505,7 +510,7 @@ def test_counts_every_tq1_0_weight_once(weights: list[int]) -> None:
         tensor = _tensor("w", [len(weights)], _TQ1_0, 0)
         path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=128, max_size=512).map(lambda w: w[: len(w) // 128 * 128]))
@@ -515,7 +520,7 @@ def test_counts_every_ptq1_0_weight_once(weights: list[int]) -> None:
         tensor = _tensor("w", [len(weights)], _PTQ1_0, 0)
         path = _write(Path(folder) / "m.gguf", _gguf([tensor], data))
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=256, max_size=768).map(lambda w: w[: len(w) // 256 * 256]))
@@ -526,7 +531,7 @@ def test_counts_every_tq2_0_weight_once(weights: list[int]) -> None:
             Path(folder) / "m.gguf", _gguf([_tensor("w", [len(weights)], _TQ2_0, 0)], data)
         )
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 @given(st.lists(_WEIGHTS, min_size=4, max_size=400).map(lambda w: w[: len(w) // 4 * 4]))
@@ -537,7 +542,7 @@ def test_counts_every_i2_s_weight_once(weights: list[int]) -> None:
             Path(folder) / "m.gguf", _gguf([_tensor("w", [len(weights)], _I2_S, 0)], data)
         )
 
-        assert read_gguf(path) == {"w": Weights.of(weights)}
+        assert _counts(read_gguf(path)) == {"w": Weights.of(weights)}
 
 
 # 64 bytes for 256 weights, the first holding the code for 2.
@@ -579,7 +584,7 @@ class TestWeights:
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], block))
 
         # 48 bytes of five weights, then 4 of four.
-        assert read_gguf(path) == {
+        assert _counts(read_gguf(path)) == {
             "w": Weights(
                 plus=48 * five.plus + 4 * four.plus,
                 zeros=48 * five.zeros + 4 * four.zeros,
@@ -601,7 +606,7 @@ class TestWeights:
         block = bytes([byte]) * 52 + bytes([_NOT_WEIGHTS]) * 2
         path = _write(tmp_path / "m.gguf", _gguf([_tensor("w", [256], _TQ1_0, 0)], block))
 
-        assert read_gguf(path) == {"w": weights}
+        assert _counts(read_gguf(path)) == {"w": weights}
 
 
 def _refused(path: Path) -> str:
@@ -924,7 +929,7 @@ class TestDamagedFiles:
         )
 
     def test_reads_a_tensor_that_ends_exactly_with_the_data(self, tmp_path: Path) -> None:
-        assert read_gguf(_write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))) == {
+        assert _counts(read_gguf(_write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA)))) == {
             "w": Weights(plus=0, zeros=4, minus=0)
         }
 
@@ -1004,9 +1009,9 @@ class TestDamagedFiles:
             _tensor("w", [4], _I2_S, 32),
         ]
 
-        assert read_gguf(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _ONE_DATA))) == {
-            "w": Weights(plus=0, zeros=4, minus=0)
-        }
+        assert _counts(
+            read_gguf(_write(tmp_path / "m.gguf", _gguf(tensors, bytes(32) + _ONE_DATA)))
+        ) == {"w": Weights(plus=0, zeros=4, minus=0)}
 
     def test_checks_the_tensors_that_follow_one_of_another_type(self, tmp_path: Path) -> None:
         tensors = [

@@ -16,6 +16,12 @@ import morrigan._files
 import morrigan._safetensors
 from morrigan import InvalidFileError, NotTernaryError, Tensor, Weights, read_safetensors
 
+
+def _counts(tensors: dict[str, Tensor]) -> dict[str, Weights]:
+    """Keep only the counts of each tensor, for tests about counting."""
+    return {name: tensor.weights for name, tensor in tensors.items()}
+
+
 # Pipes, /dev/fd, folders opened as files and SIGALRM behave differently on Windows, or are
 # missing there, so the tests that need them run on POSIX systems only.
 _POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX pipes or signals")
@@ -49,7 +55,6 @@ def _pack(weights: list[int]) -> bytes:
     )
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, NotImplementedError))
 class TestShapes:
     # Each byte holds a weight of four rows, so each row of bytes is four outputs.
     @pytest.mark.parametrize(
@@ -75,7 +80,7 @@ class TestShapes:
             bytes([_FOUR_ZEROS] * size),
         )
 
-        assert read_safetensors(path) == {  # type: ignore[comparison-overlap]  # until the readers give tensors
+        assert read_safetensors(path) == {
             "layer.weight": Tensor(
                 Weights(plus=0, zeros=4 * size, minus=0),
                 outputs=outputs,
@@ -92,7 +97,7 @@ class TestCounting:
             bytes([_ONE_ZERO_MINUS_ZERO, _ONE_ZERO_MINUS_ZERO, _FOUR_ZEROS]),
         )
 
-        assert read_safetensors(path) == {
+        assert _counts(read_safetensors(path)) == {
             "first": Weights(plus=2, zeros=4, minus=2),
             "second": Weights(plus=0, zeros=4, minus=0),
         }
@@ -109,7 +114,9 @@ class TestCounting:
             bytes(4) + bytes([_FOUR_ZEROS]) + bytes(2),
         )
 
-        assert read_safetensors(path) == {"layer.weight": Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_safetensors(path)) == {
+            "layer.weight": Weights(plus=0, zeros=4, minus=0)
+        }
 
     def test_counts_a_tensor_of_several_dimensions(self, tmp_path: Path) -> None:
         path = _write(
@@ -118,24 +125,24 @@ class TestCounting:
             bytes([_FOUR_ZEROS] * 4),
         )
 
-        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=16, minus=0)}
+        assert _counts(read_safetensors(path)) == {"layer": Weights(plus=0, zeros=16, minus=0)}
 
     # A zero after a larger size still makes the tensor empty.
     @pytest.mark.parametrize("shape", [[0, 8], [8, 0]])
     def test_counts_an_empty_tensor_as_no_weights(self, tmp_path: Path, shape: list[int]) -> None:
         path = _write(tmp_path / "model.safetensors", {"empty": _packed(shape, 0, 0)})
 
-        assert read_safetensors(path) == {"empty": Weights(plus=0, zeros=0, minus=0)}
+        assert _counts(read_safetensors(path)) == {"empty": Weights(plus=0, zeros=0, minus=0)}
 
     def test_reads_a_file_with_no_tensors(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"__metadata__": {"format": "pt"}})
 
-        assert read_safetensors(path) == {}
+        assert _counts(read_safetensors(path)) == {}
 
     def test_takes_the_path_as_text(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"one": _packed([1], 0, 1)}, b"\x55")
 
-        assert read_safetensors(str(path)) == {"one": Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_safetensors(str(path))) == {"one": Weights(plus=0, zeros=4, minus=0)}
 
     def test_reads_a_tensor_a_piece_at_a_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -144,7 +151,7 @@ class TestCounting:
         data = bytes([_ONE_ZERO_MINUS_ZERO] * 5)
         path = _write(tmp_path / "model.safetensors", {"layer": _packed([5], 0, 5)}, data)
 
-        assert read_safetensors(path) == {"layer": Weights(plus=5, zeros=10, minus=5)}
+        assert _counts(read_safetensors(path)) == {"layer": Weights(plus=5, zeros=10, minus=5)}
 
     def test_refuses_a_byte_with_the_code_for_2(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"layer": _packed([2], 0, 2)}, b"\x55\x57")
@@ -166,7 +173,7 @@ def test_every_packed_weight_is_counted_once(weights: list[int]) -> None:
             Path(folder) / "model.safetensors", {"layer": _packed([len(data)], 0, len(data))}, data
         )
 
-        assert read_safetensors(path) == {"layer": Weights.of(weights)}
+        assert _counts(read_safetensors(path)) == {"layer": Weights.of(weights)}
 
 
 class TestDamagedFiles:
@@ -423,7 +430,7 @@ class TestNesting:
         # An object of tensors, each an object, whose shape and offsets are lists.
         path = _write(tmp_path / "model.safetensors", {"layer": _packed([1, 1], 0, 1)}, b"\x55")
 
-        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_safetensors(path)) == {"layer": Weights(plus=0, zeros=4, minus=0)}
 
     def test_does_not_count_a_lone_quote_as_a_bracket(self, tmp_path: Path) -> None:
         header = b'{"a": "b}'
@@ -470,7 +477,7 @@ class TestNesting:
         name = '[[[{{{"\\'
         path = _write(tmp_path / "model.safetensors", {name: _packed([1], 0, 1)}, b"\x55")
 
-        assert read_safetensors(path) == {name: Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_safetensors(path)) == {name: Weights(plus=0, zeros=4, minus=0)}
 
 
 class TestSpecification:
@@ -512,7 +519,7 @@ class TestSpecification:
         path = tmp_path / "model.safetensors"
         path.write_bytes(struct.pack("<Q", len(header)) + header + b"\x55")
 
-        assert read_safetensors(path) == {"layer": Weights(plus=0, zeros=4, minus=0)}
+        assert _counts(read_safetensors(path)) == {"layer": Weights(plus=0, zeros=4, minus=0)}
 
     def test_refuses_an_empty_shape_with_a_byte(self, tmp_path: Path) -> None:
         # A zero after a larger size leaves no element for the byte it is given.
@@ -636,7 +643,7 @@ class TestLimits:
             bytes([_FOUR_ZEROS, _FOUR_ZEROS]),
         )
 
-        assert read_safetensors(path) == {
+        assert _counts(read_safetensors(path)) == {
             "a": Weights(plus=0, zeros=4, minus=0),
             "b": Weights(plus=0, zeros=4, minus=0),
             "empty": Weights(plus=0, zeros=0, minus=0),

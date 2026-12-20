@@ -16,13 +16,13 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
+from morrigan._weights import Tensor
 from morrigan._words import amount
 
 if TYPE_CHECKING:
     import os
     from collections.abc import Mapping
 
-    from morrigan._weights import Weights
 
 # The safetensors format caps its header at 100 MB, so a larger size means a damaged file.
 _HEADER_LIMIT = 100_000_000
@@ -50,9 +50,10 @@ _NOT_A_BRACKET = re.compile(r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"?|[^\[\]{}"]++')
 _MOST_DIGITS = 20
 
 _PACKED = "U8"
+_WEIGHTS_PER_BYTE = 4
 
 
-def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
+def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
     """Count the ternary weights in every packed tensor of a safetensors file.
 
     A packed tensor is stored as bytes (dtype U8), four weights to a byte, as models of
@@ -60,8 +61,10 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
     scales, are not ternary and are left out. Only the bytes of packed tensors are read,
     a piece at a time. Packing pads a tensor whose rows do not come in fours, and such
     padding would be counted as weights; BitNet b1.58 2B4T needs none. The four weights
-    of a byte come from four different rows in the published models; for counting them,
-    which ones they are does not matter.
+    of a byte come from four different rows in the published models, so each tensor comes
+    with four outputs for every row of bytes, the first dimension of its shape, and with
+    one scale in each row: those models keep one scale for each tensor, in a tensor of its
+    own, which is not read.
 
     A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
     raises NotTernaryError. The path must lead to a regular file, which can be read from
@@ -78,8 +81,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         >>> packed = bytes([0b01_00_01_10, 0b01_01_00_10])
         >>> with tempfile.NamedTemporaryFile(suffix=".safetensors", delete=False) as file:
         ...     _ = file.write(struct.pack("<Q", len(header)) + header + packed)
-        >>> read_safetensors(file.name)
-        {'layer.weight': Weights(plus=2, zeros=4, minus=2)}
+        >>> read_safetensors(file.name)["layer.weight"]
+        Tensor(weights=Weights(plus=2, zeros=4, minus=2), outputs=4, scales_per_row=1)
         >>> import os; os.remove(file.name)
 
     """
@@ -93,17 +96,23 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Weights]:
         tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
         _check_layout(tensors, size)
         return {
-            name: count_packed(file, start + tensor.place.start, len(tensor.place), name)
+            name: Tensor(
+                count_packed(file, start + tensor.place.start, len(tensor.place), name),
+                # Each byte holds a weight of four rows, so a row of bytes is four outputs.
+                outputs=_WEIGHTS_PER_BYTE * tensor.rows,
+                scales_per_row=1 if tensor.place else 0,
+            )
             for name, tensor in tensors.items()
             if tensor.packed
         }
 
 
 class _Tensor(NamedTuple):
-    """Where a tensor lies in the data, and whether it holds packed ternary weights."""
+    """Where a tensor lies, whether it holds packed ternary weights, and its first dimension."""
 
     packed: bool
     place: range
+    rows: int
 
 
 def _header(file: BinaryIO) -> Mapping[str, object]:
@@ -259,7 +268,7 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
     if packed and not _takes(shape, end - begin):
         msg = f"tensor {shown(name)} has a byte count that does not match its shape"
         raise InvalidFileError(msg)
-    return _Tensor(packed=packed, place=range(begin, end))
+    return _Tensor(packed=packed, place=range(begin, end), rows=shape[0] if shape else 1)
 
 
 def _takes(shape: list[int], taken: int) -> bool:

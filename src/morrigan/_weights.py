@@ -40,7 +40,8 @@ class Operations:
 
     Each output starts from zero and every weight adds its share to it: a weight of 1
     adds the input, -1 subtracts it and 0 is skipped. An ordinary weight multiplies the
-    input and adds the product. Scaling the outputs afterwards is not counted.
+    input and adds the product. Scaling the outputs afterwards is counted apart, by
+    `Weights.scale_operations` and `Tensor.scale_operations`.
 
     Example:
         >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
@@ -256,7 +257,22 @@ class Weights:
 
 @dataclass(frozen=True, slots=True)
 class Tensor:
-    """Ternary weights with their shape: how many outputs they feed, and how many scales."""
+    """Ternary weights with their shape: how many outputs they feed, and how many scales.
+
+    The weights are `outputs` rows, one for each output, and each row is split into
+    `scales_per_row` equal groups that share a scale: 1 when the whole tensor has one
+    scale, the length of a row divided by the group size when every group has its own.
+    A row of no weights has no scales. `read_safetensors` and `read_gguf` give a Tensor
+    for each tensor they count, its shape and scales read from the file.
+
+    Example:
+        >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scales_per_row=2)
+        >>> tensor.weights.operations
+        Operations(additions=2, subtractions=2, multiplications=0, skipped=4)
+        >>> tensor.scale_operations()
+        Operations(additions=4, subtractions=0, multiplications=4, skipped=0)
+
+    """
 
     weights: Weights
     outputs: int
@@ -264,8 +280,29 @@ class Tensor:
 
     def __post_init__(self) -> None:
         """Check that the weights split into the outputs, and each row into the scales."""
-        raise NotImplementedError
+        if not is_really(self.weights, Weights):
+            msg = f"weights must be Weights, not {type(self.weights).__name__}"
+            raise TypeError(msg)
+        outputs = whole(self.outputs, "outputs")
+        scales = whole(self.scales_per_row, "scales_per_row")
+        object.__setattr__(self, "outputs", outputs)
+        object.__setattr__(self, "scales_per_row", scales)
+        count = self.weights.count
+        if count and not outputs:
+            msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
+            raise InvalidNumberError(msg)
+        if count:
+            # Refuses rows that do not split into the scales, with the reason.
+            self.weights.scale_operations(outputs=outputs, scales_per_row=scales)
+        elif outputs and scales:
+            msg = f"rows of 0 weights have no scales, not {scales}"
+            raise InvalidNumberError(msg)
 
     def scale_operations(self) -> Operations:
-        """Return what the scales of this tensor cost for one input."""
-        raise NotImplementedError
+        """Return what the scales of this tensor cost for one input.
+
+        As `Weights.scale_operations`: one multiplication and one addition for each scale
+        of each output, on top of the operations of the weights themselves.
+        """
+        scales = self.outputs * self.scales_per_row
+        return Operations(additions=scales, subtractions=0, multiplications=scales, skipped=0)
