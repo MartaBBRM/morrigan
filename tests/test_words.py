@@ -1,8 +1,9 @@
+from decimal import Decimal
 from fractions import Fraction
 
 import pytest
 
-from morrigan._words import amount, number
+from morrigan._words import amount, as_given, number
 
 
 @pytest.mark.parametrize(
@@ -61,3 +62,19 @@ def test_counts_the_digits_where_the_first_guess_is_one_short() -> None:
 )
 def test_writes_an_amount_of_things(count: int, shown: str) -> None:
     assert amount(count, "weight") == shown
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+@pytest.mark.parametrize(
+    ("value", "read", "shown"),
+    [
+        (0.5, Fraction(1, 2), "0.5"),
+        (Decimal("1E+5000"), Fraction(10**5000), "1E+5000"),
+        (Decimal("1" * 40), Fraction(int("1" * 40)), "1" * 40),
+        (Decimal("1" * 41), Fraction(int("1" * 41)), "11111111…11111111 (41 digits)"),
+        (10**5000, Fraction(10**5000), "10000000…00000000 (5001 digits)"),
+    ],
+    ids=["a float", "a short Decimal", "40 characters", "41 characters", "too long to write"],
+)
+def test_writes_a_number_as_given_while_short(value: object, read: Fraction, shown: str) -> None:
+    assert as_given(value, read) == shown

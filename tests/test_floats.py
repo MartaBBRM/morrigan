@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 
 import morrigan._files
 from morrigan import InvalidFileError, InvalidNumberError, Tensor, Weights, read_safetensors
+from morrigan._words import number
 
 _PACKERS = {
     "F16": lambda value: struct.pack("<e", value),
@@ -303,6 +304,7 @@ class TestRefusals:
     @pytest.mark.parametrize(
         "limit", [65_537, 10**9, pytest.param(10**5000, id="a number of 5001 digits")]
     )
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
     def test_refuses_a_limit_above_the_most_scales_a_matrix_may_have(
         self, tmp_path: Path, limit: int
     ) -> None:
@@ -311,7 +313,7 @@ class TestRefusals:
         with pytest.raises(InvalidNumberError) as caught:
             read_safetensors(path, float_scales=limit)
 
-        assert str(caught.value) == "float_scales must be at most 65536"
+        assert str(caught.value) == f"float_scales must be at most 65536, not {number(limit)}"
 
     def test_refuses_a_negative_limit(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 1], [0.5])

@@ -1,7 +1,9 @@
 """Numbers far too long to write out still get Morrigan's own errors, with short messages."""
 
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
+from operator import index
 
 import pytest
 
@@ -24,6 +26,23 @@ _SHOWN = "10000000…00000000 (5001 digits)"
 _ONE = Weights(plus=1, zeros=0, minus=0)
 _NONE = Operations(additions=1, subtractions=0, multiplications=0, skipped=0)
 
+
+class _Proxy:
+    """Stands in for a number, as wrapt does: it passes its value and its text on."""
+
+    def __init__(self, wrapped: int | Fraction) -> None:
+        self.wrapped = wrapped
+
+    def __index__(self) -> int:
+        return index(self.wrapped)  # type: ignore[arg-type]
+
+    def as_integer_ratio(self) -> tuple[int, int]:
+        return self.wrapped.as_integer_ratio()
+
+    def __str__(self) -> str:
+        return str(self.wrapped)
+
+
 _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
     "count": (
         lambda: Weights(plus=-_HUGE, zeros=0, minus=0),
@@ -44,6 +63,26 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
         lambda: Weights.of([Fraction(_HUGE, 3)]),
         NotTernaryError,
         f"weight at position 0 is {_SHOWN}/3, not -1, 0 or 1",
+    ),
+    "weight through a proxy": (
+        lambda: Weights.of([_Proxy(_HUGE)]),
+        NotTernaryError,
+        f"weight at position 0 is {_SHOWN}, not -1, 0 or 1",
+    ),
+    "fraction through a proxy": (
+        lambda: Weights.of([_Proxy(Fraction(_HUGE, 3))]),
+        NotTernaryError,
+        f"weight at position 0 is {_SHOWN}/3, not -1, 0 or 1",
+    ),
+    "weight as a long Decimal": (
+        lambda: Weights.of([Decimal("1" * 5000)]),
+        NotTernaryError,
+        "weight at position 0 is 11111111…11111111 (5000 digits), not -1, 0 or 1",
+    ),
+    "limit of float scales above the bound": (
+        lambda: morrigan.read_safetensors("missing.safetensors", float_scales=_HUGE),
+        InvalidNumberError,
+        f"float_scales must be at most 65536, not {_SHOWN}",
     ),
     "cost": (
         lambda: _NONE.energy(add=-_HUGE, multiply=1),
@@ -88,7 +127,26 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(_CASES))
+_NEW = {
+    "weight through a proxy",
+    "fraction through a proxy",
+    "weight as a long Decimal",
+    "limit of float scales above the bound",
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            case,
+            marks=pytest.mark.xfail(strict=True, raises=(ValueError, AssertionError)),
+        )
+        if case in _NEW
+        else case
+        for case in sorted(_CASES)
+    ],
+)
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 
