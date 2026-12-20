@@ -258,7 +258,8 @@ class Tensor:
             raise InvalidNumberError(msg)
         row = count // outputs
         # Each group holds one weight or more, so a row of none has no groups.
-        if (scales == 0) != (row == 0) or scales > row or (scales and row % scales):
+        fits = scales == 0 if row == 0 else scales > 0 and row % scales == 0
+        if not fits:
             msg = (
                 f"cannot split rows of {amount(row, 'weight')} into {amount(scales, 'equal group')}"
             )
