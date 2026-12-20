@@ -347,12 +347,58 @@ has since dropped. Morrigan reads such a tensor as the type its number has here:
 one is refused, as it takes a different number of bytes, but a small one can fit in the
 padding before the next tensor and is then counted in the wrong layout.
 
+## Weights stored as floats
+
+Some ternary models are published unpacked: each weight is an ordinary float, zero or plus
+or minus a scale, so that programs for ordinary models can run them. `read_safetensors`
+counts those too when given `float_scales`, the most different scales a matrix may have.
+A limit is needed: any matrix of floats would hold ternary weights if each weight could
+have a scale of its own. Matrices with more scales, such as the embeddings, are left out,
+and so are vectors, such as norms. Reading floats reads each matrix of ternary weights
+whole, so it takes longer than reading packed ones, and it is off unless asked for.
+
+```py
+from morrigan import read_safetensors
+
+layers = read_safetensors("model.safetensors", float_scales=2)
+```
+
+[TriLM](https://huggingface.co/SpectraSuite) models, from the
+[Spectra](https://arxiv.org/abs/2407.12327) suite, keep their weights in 16-bit floats.
+They were trained in parts, each with its own scales: as many parts as
+`pretraining_model_parallel` in each model's `config.json`, 1 up to TriLM 830M, 2 for
+1.1B and 1.5B, 3 for 2.4B and 6 for 3.9B. That number is the limit to give: with a smaller
+one, only the matrices whose parts ended with the same scale are counted, 9 of the 168 in
+TriLM 1.1B. With 2, `read_safetensors` finds all 168, with 968,884,224 weights:
+
+```python
+>>> trilm = Weights(plus=288_905_845, zeros=391_312_498, minus=288_665_881)
+>>> trilm.count
+968884224
+>>> [f"{part / trilm.count:.1%}" for part in (trilm.zeros, trilm.plus, trilm.minus)]
+['40.4%', '29.8%', '29.8%']
+>>> f"{float(scales(540_221).energy(**fp16) / trilm.operations.energy(**int8)):.1%}"
+'6.7%'
+
+```
+
+- Some matrices are split between their rows, so each row has one scale, and the others
+  across each row, so each row has one for each part: 540,221 scaled sums for an input.
+  Rows of nothing but zeros need none, and where two parts ended with the same scale, a
+  row needs one: Morrigan counts the fewest the values need. Priced as before, they add
+  6.7% to the arithmetic of the weights.
+- Zeros range from 24% to 97% by matrix. In the first layer, the matrices of queries and
+  keys are 97% zeros: only 287 and 286 of their 1792 rows hold a weight other than zero.
+
 ## What Morrigan promises, and what it does not
 
 - Every count is exact: whole numbers for bits and operations, Fractions for energy.
   Floats are read at their exact value and never rounded.
 - A weight that is not exactly -1, 0 or 1 is refused with `NotTernaryError`, never
   rounded to the nearest one.
+- A matrix of floats counts as ternary weights only when you ask, and only if every
+  value is zero or plus or minus one of at most `float_scales` scales; any other matrix
+  is left out, not rounded.
 - A damaged or malformed model file is refused with `InvalidFileError`, and a packed
   weight of 2 with `NotTernaryError`; nothing is counted from a file that is not read
   whole, as it was when it was opened.
