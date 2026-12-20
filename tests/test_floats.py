@@ -303,7 +303,6 @@ class TestRefusals:
     @pytest.mark.parametrize(
         "limit", [65_537, 10**9, pytest.param(10**5000, id="a number of 5001 digits")]
     )
-    @pytest.mark.xfail(strict=True, raises=pytest.fail.Exception)
     def test_refuses_a_limit_above_the_most_scales_a_matrix_may_have(
         self, tmp_path: Path, limit: int
     ) -> None:

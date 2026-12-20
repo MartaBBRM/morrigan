@@ -36,6 +36,13 @@ FLOATS = {
 # Values are tallied this many at a time.
 _PART = 1 << 16
 
+# The most scales a matrix may be allowed. Without a bound, a large limit would let an
+# ordinary matrix of millions of different values be read whole and its sets of scales
+# grow with it. This one keeps them small, and is no real bound for 16-bit floats: they
+# hold fewer than 32,768 different finite magnitudes, so any matrix of them fits, even
+# weights unpacked from a format with a scale for every few weights.
+MOST_SCALES = 1 << 16
+
 # Each byte with its top bit cleared, for clearing the signs of many floats at once.
 _WITHOUT_TOP_BIT = bytes(byte & 0x7F for byte in range(256))
 

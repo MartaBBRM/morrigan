@@ -7,7 +7,7 @@ import re
 from itertools import pairwise
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple, TypeGuard
 
-from morrigan._errors import InvalidFileError
+from morrigan._errors import InvalidFileError, InvalidNumberError
 from morrigan._files import (
     begins_inside,
     beyond_the_data,
@@ -16,7 +16,7 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
-from morrigan._floats import FLOATS, Matrix, count_floats
+from morrigan._floats import FLOATS, MOST_SCALES, Matrix, count_floats
 from morrigan._numbers import whole
 from morrigan._weights import Tensor
 from morrigan._words import amount
@@ -77,9 +77,10 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
     as the parts it was trained in, up to 6. Any matrix of floats would hold ternary weights
     if each could have a scale of its own, so the limit is what tells them apart; a matrix
     with more scales, or with an infinity or NaN, is left out, as are vectors, such as
-    norms. Each row is an output, with as many scaled sums as scales, the fewest
-    multiplications its values need. Reading floats takes time, as each matrix is read until
-    it shows it holds no ternary weights, so it is off by default.
+    norms. The limit is at most 65,536, which any matrix of 16-bit floats fits. Each row is
+    an output, with as many scaled sums as scales, the fewest multiplications its values
+    need. Reading floats takes time, as each matrix is read until it shows it holds no
+    ternary weights, so it is off by default.
 
     A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
     raises NotTernaryError. The path must lead to a regular file, which can be read from
@@ -109,6 +110,10 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
             msg = "the file is shorter than its header"
             raise InvalidFileError(msg)
         most_scales = whole(float_scales, "float_scales")
+        # The number stays out of the message: it can have any number of digits.
+        if most_scales > MOST_SCALES:
+            msg = f"float_scales must be at most {MOST_SCALES}"
+            raise InvalidNumberError(msg)
         tensors = {
             name: _tensor(name, entry, size, floats=most_scales > 0)
             for name, entry in header.items()
