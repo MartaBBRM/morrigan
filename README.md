@@ -162,6 +162,48 @@ adds about 3% to its 70 nanojoules; a scale for every 128 weights almost doubles
 136 nanojoules, and ternary weights then save some 9.5 times against the ordinary 8-bit
 weights above, counted without scales of their own, instead of 18.
 
+Fast kernels can cut the additions another way: they split each row into groups of a few
+weights and read the sum of each group, times its inputs, from a table built once for
+each input and shared by every row. `Tensor.lut_operations` counts that: one lookup for
+each group of each output, as many additions to gather them, and the fewest additions
+that build the tables. Zeros are not skipped there, as a group of zeros is looked up too.
+For groups of 2 weights, as in [bitnet.cpp](https://arxiv.org/abs/2502.11880)'s TL1, of 3
+as in its TL2, and of 5 as in the [Platinum](https://arxiv.org/abs/2511.21910)
+accelerator:
+
+```python
+>>> tensor = Tensor(layer, outputs=4096, scaled_sums=4096)
+>>> for size in (2, 3, 5):
+...     lut = tensor.lut_operations(weights_per_lookup=size)
+...     print(size, lut.additions, lut.lookups)
+2 8392704 8388608
+3 5608786 5595136
+5 3453724 3358720
+
+```
+
+Against 10,000,000 additions and subtractions, the larger the groups, the fewer the
+additions, but each lookup reads from a table. What that costs depends on where the
+table is kept, and the estimates above give no cost for it, so Morrigan asks for one and
+never takes it as zero. What it can tell is how cheap a lookup has to be for the tables
+to save energy: the energy saved on additions, divided by the lookups.
+
+```python
+>>> def most_a_lookup_may_cost(size):
+...     lut = tensor.lut_operations(weights_per_lookup=size)
+...     saved = layer.operations.energy(**int8) - lut.energy(**int8, lookup=0)
+...     return saved / lut.lookups
+>>> [f"{float(most_a_lookup_may_cost(size) / int8['add']):.0%}" for size in (2, 3, 5)]
+['19%', '78%', '195%']
+
+```
+
+With groups of 2, a lookup has to cost less than a fifth of an 8-bit addition; of 3,
+less than four fifths; of 5, less than twice one. A table kept in registers can be read
+that cheaply, but not one kept further away: in the table of Horowitz that the next
+section uses, at 45 nm, reading 64 bits from an 8 KB cache costs 10 picojoules, over 300
+times an 8-bit addition at 0.03.
+
 These are estimates of the arithmetic alone. Moving the weights from memory often costs
 more than computing with them: that is the next section.
 
@@ -407,8 +449,10 @@ TriLM 1.1B. With 2, `read_safetensors` finds all 168, with 968,884,224 weights:
   model. Reading weights from memory is counted as one read of every weight, at a cost a
   bit that you give.
 - Operations are counted the simple way: every output starts from zero and each weight
-  adds its share; with `Tensor.scale_operations`, so does each scaled sum.
-  Kernels that reuse partial sums through lookup tables are not counted.
+  adds its share; with `Tensor.scale_operations`, so does each scaled sum. Kernels
+  that look sums up in tables are counted by `Tensor.lut_operations` with the fewest
+  additions that build the tables, which real kernels can exceed, and a lookup costs
+  what you give for it.
 
 ## Why base 3 never fits bits exactly
 
