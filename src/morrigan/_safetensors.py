@@ -16,6 +16,8 @@ from morrigan._files import (
     refuse_unused,
     shown,
 )
+from morrigan._floats import FLOATS, Matrix, count_floats
+from morrigan._numbers import whole
 from morrigan._weights import Tensor
 from morrigan._words import amount
 
@@ -51,10 +53,12 @@ _MOST_DIGITS = 20
 
 _PACKED = "U8"
 _WEIGHTS_PER_BYTE = 4
+# Floats are counted in matrices only: a vector of ones, such as a norm, is no weights.
+_MATRIX = 2
 
 
-def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
-    """Count the ternary weights in every packed tensor of a safetensors file.
+def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> dict[str, Tensor]:
+    """Count the ternary weights in every packed tensor of a safetensors file, or of floats.
 
     A packed tensor is stored as bytes (dtype U8), four weights to a byte, as models of
     the BitNet b1.58 family are published. Other tensors, such as embeddings, norms and
@@ -65,6 +69,17 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
     with four outputs for every row of bytes, the first dimension of its shape, and with
     one scaled sum for each output: those models keep one scale for each tensor, in a
     tensor of its own, which is not read, and it scales the sum of every row.
+
+    Some ternary models are published unpacked instead, as floats: TriLM keeps each weight
+    as zero or plus or minus a scale, in 16-bit floats. With `float_scales` above zero,
+    every matrix of floats (dtype F16, BF16 or F32, two dimensions) is read too, and counted
+    if it holds such weights with at most `float_scales` different scales: TriLM has as many
+    as the parts it was trained in, up to 6. Any matrix of floats would hold ternary weights
+    if each could have a scale of its own, so the limit is what tells them apart; a matrix
+    with more scales, or with an infinity or NaN, is left out, as are vectors, such as
+    norms. Each row is an output, with as many scaled sums as scales, the fewest
+    multiplications its values need. Reading floats takes time, as each matrix is read until
+    it shows it holds no ternary weights, so it is off by default.
 
     A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
     raises NotTernaryError. The path must lead to a regular file, which can be read from
@@ -93,19 +108,28 @@ def read_safetensors(path: str | os.PathLike[str]) -> dict[str, Tensor]:
         if size < 0:
             msg = "the file is shorter than its header"
             raise InvalidFileError(msg)
-        tensors = {name: _tensor(name, entry, size) for name, entry in header.items()}
-        _check_layout(tensors, size)
-        return {
-            name: Tensor(
-                count_packed(file, start + tensor.place.start, len(tensor.place), name),
-                # Each byte holds a weight of four rows, so a row of bytes is four outputs.
-                outputs=_WEIGHTS_PER_BYTE * tensor.rows,
-                # The one scale of the tensor scales the sum of every row.
-                scaled_sums=_WEIGHTS_PER_BYTE * tensor.rows if tensor.place else 0,
-            )
-            for name, tensor in tensors.items()
-            if tensor.packed
+        most_scales = whole(float_scales, "float_scales")
+        tensors = {
+            name: _tensor(name, entry, size, floats=most_scales > 0)
+            for name, entry in header.items()
         }
+        _check_layout(tensors, size)
+        counted: dict[str, Tensor] = {}
+        for name, tensor in tensors.items():
+            begin = start + tensor.place.start
+            if tensor.packed:
+                counted[name] = Tensor(
+                    count_packed(file, begin, len(tensor.place), name),
+                    # Each byte holds a weight of four rows, so a row of bytes is four outputs.
+                    outputs=_WEIGHTS_PER_BYTE * tensor.rows,
+                    # The one scale of the tensor scales the sum of every row.
+                    scaled_sums=_WEIGHTS_PER_BYTE * tensor.rows if tensor.place else 0,
+                )
+            elif tensor.matrix is not None:
+                floats = count_floats(file, begin, tensor.matrix, name, most_scales)
+                if floats is not None:
+                    counted[name] = floats
+        return counted
 
 
 class _Tensor(NamedTuple):
@@ -114,6 +138,8 @@ class _Tensor(NamedTuple):
     packed: bool
     place: range
     rows: int
+    # A matrix of floats to count, None for any other tensor.
+    matrix: Matrix | None
 
 
 def _header(file: BinaryIO) -> Mapping[str, object]:
@@ -237,8 +263,11 @@ def _names_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return built
 
 
-def _tensor(name: str, entry: object, size: int) -> _Tensor:
-    """Check the description of one tensor and return where it lies."""
+def _tensor(name: str, entry: object, size: int, *, floats: bool) -> _Tensor:
+    """Check the description of one tensor and return where it lies.
+
+    With `floats`, a matrix of floats is to be counted too, and checked against its bytes.
+    """
     if not isinstance(entry, dict):
         msg = f"tensor {shown(name)} is not described by a JSON object"
         raise InvalidFileError(msg)
@@ -263,17 +292,29 @@ def _tensor(name: str, entry: object, size: int) -> _Tensor:
     if not _whole_numbers(shape):
         msg = f"tensor {shown(name)} has no valid shape"
         raise InvalidFileError(msg)
-    # Only packed tensors are checked against their bytes: each other dtype has its own
-    # size per element, and the format keeps adding dtypes.
-    packed = entry["dtype"] == _PACKED
-    if packed and not _takes(shape, end - begin):
+    # Only tensors to count are checked against their bytes: the format keeps adding
+    # dtypes, each with its own size per element.
+    dtype = entry["dtype"]
+    packed = dtype == _PACKED
+    matrix = (
+        Matrix(shape[0], shape[1], FLOATS[dtype])
+        if floats and dtype in FLOATS and len(shape) == _MATRIX
+        else None
+    )
+    element = matrix.floats.size if matrix else 1
+    if (packed or matrix) and not _takes(shape, end - begin, element):
         msg = f"tensor {shown(name)} has a byte count that does not match its shape"
         raise InvalidFileError(msg)
-    return _Tensor(packed=packed, place=range(begin, end), rows=shape[0] if shape else 1)
+    return _Tensor(
+        packed=packed,
+        place=range(begin, end),
+        rows=shape[0] if shape else 1,
+        matrix=matrix,
+    )
 
 
-def _takes(shape: list[int], taken: int) -> bool:
-    """Tell whether a shape has exactly `taken` elements, one byte each.
+def _takes(shape: list[int], taken: int, element: int) -> bool:
+    """Tell whether a shape takes exactly `taken` bytes, `element` bytes an element.
 
     The product is never written out, and multiplying stops as soon as it passes
     `taken`: a header can list millions of dimensions, whose full product would take
@@ -281,12 +322,12 @@ def _takes(shape: list[int], taken: int) -> bool:
     """
     if 0 in shape:
         return taken == 0
-    elements = 1
+    used = element
     for size in shape:
-        elements *= size
-        if elements > taken:
+        used *= size
+        if used > taken:
             return False
-    return elements == taken
+    return used == taken
 
 
 def _check_layout(tensors: Mapping[str, _Tensor], size: int) -> None:

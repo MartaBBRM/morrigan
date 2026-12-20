@@ -1,4 +1,3 @@
-# mypy: disable-error-code="call-arg"
 import json
 import math
 import os
@@ -57,7 +56,6 @@ def _one(path: Path, shape: list[int], values: list[float], dtype: str = "F16") 
 
 
 class TestCounting:
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     @pytest.mark.parametrize("dtype", ["F16", "BF16", "F32"])
     def test_counts_a_matrix_of_one_scale(self, tmp_path: Path, dtype: str) -> None:
         path = _one(tmp_path, [2, 3], [0.5, 0.0, -0.5, -0.5, 0.5, 0.5], dtype)
@@ -66,7 +64,6 @@ class TestCounting:
             "w": Tensor(Weights(plus=3, zeros=1, minus=2), outputs=2, scaled_sums=2)
         }
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_counts_a_negative_zero_as_zero(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 3], [-0.0, 0.0, 0.25])
 
@@ -74,13 +71,11 @@ class TestCounting:
             plus=1, zeros=2, minus=0
         )
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_scales_no_sum_in_a_row_of_zeros(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [3, 2], [0.5, -0.5, 0.0, -0.0, 0.0, 0.5])
 
         assert read_safetensors(path, float_scales=1)["w"].scaled_sums == 2
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_scales_each_row_once_when_its_rows_have_different_scales(self, tmp_path: Path) -> None:
         # Split between rows, as a model trained in two parts splits some of its matrices.
         path = _one(tmp_path, [2, 2], [0.5, -0.5, 0.25, 0.0])
@@ -89,26 +84,22 @@ class TestCounting:
             Weights(plus=2, zeros=1, minus=1), outputs=2, scaled_sums=2
         )
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_scales_each_part_of_a_row_that_has_its_own_scale(self, tmp_path: Path) -> None:
         # Split across each row, as a model trained in two parts splits the others.
         path = _one(tmp_path, [2, 4], [0.5, -0.5, 0.25, 0.25, 0.0, 0.5, -0.25, 0.0])
 
         assert read_safetensors(path, float_scales=2)["w"].scaled_sums == 4
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_scales_once_two_parts_that_ended_with_the_same_scale(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 4], [0.5, -0.5, 0.5, 0.0])
 
         assert read_safetensors(path, float_scales=2)["w"].scaled_sums == 1
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_counts_a_matrix_with_as_many_scales_as_allowed(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 3], [0.5, 0.25, -0.125])
 
         assert read_safetensors(path, float_scales=3)["w"].scaled_sums == 3
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     @pytest.mark.parametrize(("shape", "outputs"), [([0, 3], 0), ([3, 0], 3)])
     def test_counts_an_empty_matrix_as_no_weights(
         self, tmp_path: Path, shape: list[int], outputs: int
@@ -119,7 +110,6 @@ class TestCounting:
             "w": Tensor(Weights(plus=0, zeros=0, minus=0), outputs=outputs, scaled_sums=0)
         }
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_counts_floats_next_to_packed_weights(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors",
@@ -134,7 +124,6 @@ class TestCounting:
             "floats": Tensor(Weights(plus=1, zeros=0, minus=1), outputs=1, scaled_sums=1),
         }
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_reads_rows_across_pieces(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -155,7 +144,6 @@ class TestCounting:
             "long": Tensor(Weights(plus=2, zeros=2, minus=1), outputs=1, scaled_sums=2),
         }
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_reads_floats_the_same_on_a_big_endian_machine(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -175,13 +163,11 @@ class TestLeftOut:
 
         assert read_safetensors(path) == {}
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_leaves_out_a_matrix_with_more_scales_than_allowed(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [2, 2], [0.5, 0.0, 0.0, 0.25])
 
         assert read_safetensors(path, float_scales=1) == {}
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     @pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
     @pytest.mark.parametrize("dtype", ["F16", "BF16", "F32"])
     def test_leaves_out_a_matrix_with_a_value_that_is_not_finite(
@@ -191,7 +177,6 @@ class TestLeftOut:
 
         assert read_safetensors(path, float_scales=6) == {}
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     @pytest.mark.parametrize("shape", [[2], [1, 1, 2]])
     def test_leaves_out_floats_that_are_not_a_matrix(
         self, tmp_path: Path, shape: list[int]
@@ -200,7 +185,6 @@ class TestLeftOut:
 
         assert read_safetensors(path, float_scales=1) == {}
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_leaves_out_other_dtypes(self, tmp_path: Path) -> None:
         path = _write(
             tmp_path / "model.safetensors", {"w": ("F64", [1, 1], struct.pack("<d", 0.5))}
@@ -210,7 +194,6 @@ class TestLeftOut:
 
 
 class TestRefusals:
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_refuses_a_matrix_whose_bytes_do_not_match_its_shape(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "model.safetensors", {"w": ("F16", [2, 2], _floats([0.5] * 3))})
 
@@ -224,7 +207,6 @@ class TestRefusals:
 
         assert read_safetensors(path) == {}
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     @pytest.mark.skipif(sys.platform == "win32", reason="needs SIGALRM")
     @pytest.mark.usefixtures("no_hang")
     def test_refuses_a_file_that_ends_while_its_floats_are_read(
@@ -248,7 +230,6 @@ class TestRefusals:
 
         assert str(caught.value) == "the file ended before tensor 'w' did"
 
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_refuses_a_negative_limit(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 1], [0.5])
 
@@ -264,7 +245,6 @@ class TestRefusals:
             (1.0, "float_scales must be a whole number, not float"),
         ],
     )
-    @pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
     def test_refuses_a_limit_that_is_not_a_count(
         self, tmp_path: Path, limit: Any, message: str
     ) -> None:
@@ -279,7 +259,6 @@ class TestRefusals:
 _SCALES = [0.5, 0.25, 0.125, 0.0625]
 
 
-@pytest.mark.xfail(strict=True, raises=(TypeError, AssertionError))
 @given(st.data())
 def test_counts_every_weight_and_scaled_sum_of_a_ternary_matrix(data: st.DataObject) -> None:
     rows = data.draw(st.integers(min_value=1, max_value=6))
