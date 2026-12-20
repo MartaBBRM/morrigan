@@ -127,26 +127,7 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-_NEW = {
-    "weight through a proxy",
-    "fraction through a proxy",
-    "weight as a long Decimal",
-    "limit of float scales above the bound",
-}
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            case,
-            marks=pytest.mark.xfail(strict=True, raises=(ValueError, AssertionError)),
-        )
-        if case in _NEW
-        else case
-        for case in sorted(_CASES)
-    ],
-)
+@pytest.mark.parametrize("case", sorted(_CASES))
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 

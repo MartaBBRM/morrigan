@@ -11,7 +11,7 @@ from typing import Self
 from morrigan._errors import InvalidNumberError, NotTernaryError
 from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
-from morrigan._words import amount, number
+from morrigan._words import amount, as_given, number
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
@@ -113,11 +113,7 @@ class Weights:
             read = exact(value, name)
             weight = _TERNARY.get(read)
             if weight is None:
-                # A whole number or a fraction is written by its value, which is the same
-                # but can be long; any other number as itself, as 0.5 or 1E+5000.
-                exactly = is_really(value, int) or is_really(value, Fraction)
-                shown = number(read) if exactly else value
-                msg = f"{name} is {shown}, not -1, 0 or 1"
+                msg = f"{name} is {as_given(value, read)}, not -1, 0 or 1"
                 raise NotTernaryError(msg)
             counts[weight] += 1
         return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])

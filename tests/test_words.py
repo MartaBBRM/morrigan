@@ -64,7 +64,6 @@ def test_writes_an_amount_of_things(count: int, shown: str) -> None:
     assert amount(count, "weight") == shown
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 @pytest.mark.parametrize(
     ("value", "read", "shown"),
     [

@@ -19,7 +19,7 @@ from morrigan._files import (
 from morrigan._floats import FLOATS, MOST_SCALES, Matrix, count_floats
 from morrigan._numbers import whole
 from morrigan._weights import Tensor
-from morrigan._words import amount
+from morrigan._words import amount, number
 
 if TYPE_CHECKING:
     import os
@@ -104,9 +104,8 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
     """
     # The limit is checked first: a wrong one is a wrong call, whatever the file.
     most_scales = whole(float_scales, "float_scales")
-    # The number stays out of the message: it can have any number of digits.
     if most_scales > MOST_SCALES:
-        msg = f"float_scales must be at most {MOST_SCALES}"
+        msg = f"float_scales must be at most {MOST_SCALES}, not {number(most_scales)}"
         raise InvalidNumberError(msg)
     with opened(path) as (file, file_size):
         header = _header(file)
