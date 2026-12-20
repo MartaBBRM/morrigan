@@ -1,9 +1,10 @@
+# mypy: disable-error-code="call-arg"
 from decimal import Decimal
 from fractions import Fraction
 
 import pytest
 
-from morrigan._words import amount, as_given, number
+from morrigan._words import amount, as_given, number, written
 
 
 @pytest.mark.parametrize(
@@ -77,3 +78,33 @@ def test_writes_an_amount_of_things(count: int, shown: str) -> None:
 )
 def test_writes_a_number_as_given_while_short(value: object, read: Fraction, shown: str) -> None:
     assert as_given(value, read) == shown
+
+
+class _Unwritable:
+    def __str__(self) -> str:
+        raise ValueError
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError)
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("x" * 40, "x" * 40),
+        ("ab" + "x" * 37 + "yz", "abxxxxxx…xxxxxxyz (41 characters)"),
+        (Decimal("NaN" + "1" * 100_000), "NaN11111…11111111 (100003 characters)"),
+        (_Unwritable(), "a _Unwritable that cannot be written"),
+    ],
+    ids=["40 characters", "41 characters", "a NaN with a long payload", "nothing to write"],
+)
+def test_writes_anything_given_short(value: object, shown: str) -> None:
+    assert written(value) == shown
+
+
+@pytest.mark.xfail(strict=True, raises=TypeError)
+@pytest.mark.parametrize(
+    ("count", "shown"),
+    [(1, "1 metadata entry"), (2, "2 metadata entries")],
+    ids=["one", "two"],
+)
+def test_writes_an_amount_with_its_own_plural(count: int, shown: str) -> None:
+    assert amount(count, "metadata entry", "metadata entries") == shown

@@ -113,6 +113,26 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
         InvalidNumberError,
         f"lookup must cost zero or more, not -{_SHOWN}",
     ),
+    "weight as a Decimal of a billion digits": (
+        lambda: Weights.of([Decimal("1E+999999999")]),
+        InvalidNumberError,
+        "weight at position 0 is 1E+999999999, which takes too many digits to read exactly",
+    ),
+    "cost as a Decimal of a billion digits": (
+        lambda: _NONE.energy(add=Decimal("1E-999999999"), multiply=1),
+        InvalidNumberError,
+        "add is 1E-999999999, which takes too many digits to read exactly",
+    ),
+    "cost as a Decimal of one digit too many": (
+        lambda: _NONE.energy(add=Decimal("1E+100000"), multiply=1),
+        InvalidNumberError,
+        "add is 1E+100000, which takes too many digits to read exactly",
+    ),
+    "a NaN with a long payload": (
+        lambda: _NONE.energy(add=Decimal("NaN" + "1" * 100_000), multiply=1),
+        InvalidNumberError,
+        "add must be a finite number, not NaN11111…11111111 (100003 characters)",
+    ),
     "fewest bits": (
         lambda: least_bits(-_HUGE),
         InvalidNumberError,
@@ -141,7 +161,28 @@ _CASES: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(_CASES))
+_NEW = {
+    "cost as a Decimal of one digit too many",
+    "a NaN with a long payload",
+}
+# Reading these hangs until the fix, so they are not run.
+_HANGS = {"weight as a Decimal of a billion digits", "cost as a Decimal of a billion digits"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(case, marks=pytest.mark.xfail(run=False, reason="hangs until the fix"))
+        if case in _HANGS
+        else pytest.param(
+            case,
+            marks=pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception)),
+        )
+        if case in _NEW
+        else case
+        for case in sorted(_CASES)
+    ],
+)
 def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> None:
     call, error, message = _CASES[case]
 
@@ -152,6 +193,7 @@ def test_refuses_a_number_too_long_to_write_with_a_short_message(case: str) -> N
     assert len(str(caught.value)) < 200
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError)
 def test_writes_a_long_number_of_bits_needed_short(monkeypatch: pytest.MonkeyPatch) -> None:
     # Working out the bits that 10**5000 weights need takes seconds, so the answer is given.
     monkeypatch.setattr(morrigan._packing, "least_bits", lambda _: _HUGE)  # noqa: SLF001
@@ -160,5 +202,13 @@ def test_writes_a_long_number_of_bits_needed_short(monkeypatch: pytest.MonkeyPat
         Packing("huge", weights=5, bits=1)
 
     assert str(caught.value) == (
-        f"1 bits cannot hold 5 ternary weights, which need at least {_SHOWN}"
+        f"1 bit cannot hold 5 ternary weights, which need at least {_SHOWN}"
     )
+
+
+def test_reads_a_decimal_of_as_many_digits_as_allowed() -> None:
+    # 1 digit and an exponent of 99,999: 100,000 digits, the most a Decimal may take.
+    with pytest.raises(NotTernaryError) as caught:
+        Weights.of([Decimal("1E+99999")])
+
+    assert str(caught.value) == "weight at position 0 is 1E+99999, not -1, 0 or 1"

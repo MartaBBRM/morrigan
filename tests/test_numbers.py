@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from morrigan import NotTernaryError, Operations, Weights
+from morrigan import InvalidNumberError, NotTernaryError, Operations, Weights
 
 
 class _Proxy:
@@ -102,3 +102,23 @@ def test_a_float_that_hides_its_class_is_read_by_its_real_value() -> None:
         Weights.of([_DisguisedFloat(0.5)])
 
     assert str(caught.value) == "weight at position 0 is 0.5, not -1, 0 or 1"
+
+
+class _NoRatio:
+    """Says it is a ratio of 1 to 0, and cannot be written."""
+
+    def as_integer_ratio(self) -> tuple[int, int]:
+        return 1, 0
+
+    def __str__(self) -> str:
+        raise ValueError
+
+
+@pytest.mark.xfail(strict=True, raises=ZeroDivisionError)
+def test_refuses_a_ratio_with_no_denominator() -> None:
+    with pytest.raises(InvalidNumberError) as caught:
+        Weights.of([_NoRatio()])
+
+    assert str(caught.value) == (
+        "weight at position 0 must be a finite number, not a _NoRatio that cannot be written"
+    )

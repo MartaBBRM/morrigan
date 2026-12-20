@@ -684,6 +684,22 @@ class TestDamagedFiles:
             "the header claims 2 tensors, more than the file can hold"
         )
 
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_one_tensor_the_file_cannot_hold(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 1, 0) + bytes(23)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header claims 1 tensor, more than the file can hold"
+        )
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_one_metadata_entry_the_file_cannot_hold(self, tmp_path: Path) -> None:
+        content = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + bytes(13)
+
+        assert _refused(_write(tmp_path / "m.gguf", content)) == (
+            "the header claims 1 metadata entry, more than the file can hold"
+        )
+
     def test_refuses_more_metadata_entries_than_the_file_can_hold(self, tmp_path: Path) -> None:
         # One entry of 14 bytes, the fewest an entry takes, and 13 bytes: 1 too few for two.
         content = b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + _entry("a", _UINT8, b"\x00") + bytes(13)
