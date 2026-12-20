@@ -50,3 +50,23 @@ def test_tallies_bytes_reading_no_more_than_a_piece_at_a_time(
 
     assert seen == {1: 2, 2: 1}
     assert file.asked == [1, 1, 1]
+
+
+class _Trickling(io.BytesIO):
+    """A file that gives at most 3 bytes a read, as a slow disk or a network share may."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        return super().read(3 if size is None or size < 0 else min(size, 3))
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_reads_whole_pieces_from_a_file_that_gives_fewer_bytes_than_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(morrigan._files, "CHUNK", 8)  # noqa: SLF001
+    file = _Trickling(bytes(range(30)))
+
+    read = list(pieces(file, 5, 20, "w", 4))
+
+    assert [len(piece) for piece in read] == [8, 8, 4]
+    assert b"".join(read) == bytes(range(5, 25))
