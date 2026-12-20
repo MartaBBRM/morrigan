@@ -127,7 +127,8 @@ subtracting and skipping instead of multiplying. Ordinary weights are often 16-b
 floats instead:
 
 ```python
->>> layer.dense_operations.energy(add=Fraction("0.16"), multiply=Fraction("0.34"))
+>>> fp16 = {"add": Fraction("0.16"), "multiply": Fraction("0.34")}
+>>> layer.dense_operations.energy(**fp16)
 Fraction(8388608, 1)
 
 ```
@@ -137,24 +138,28 @@ from the number format, 16-bit floats against 8-bit integers, not from the weigh
 ternary. Compare in the same format to see what ternary weights alone save.
 
 Ternary weights are really -1, 0 or 1 times a scale, and each sum has to be multiplied by
-its scale at the end. `scaled_operations` counts that too, given how many outputs the
+its scale at the end. `scale_operations` counts that apart, given how many outputs the
 layer has and how many scales each output's row is split into: one multiplication and
-one addition for each. With one scale for the whole layer, as in BitNet b1.58, that adds
-a multiplication for each of its 4096 outputs; with one scale for every 128 weights of a
+one addition for each. Apart, because scales are not ternary: the files Morrigan reads
+store them as floats, so here they are priced as 16-bit floats while the weights stay
+8-bit integers. With one scale for the whole layer, as in BitNet b1.58, that is a
+multiplication for each of its 4096 outputs; with one scale for every 128 weights of a
 row, as in PTQ1_0, 32 for each:
 
 ```python
->>> layer.scaled_operations(outputs=4096, scales=1).energy(**int8)
-Fraction(8789424, 125)
->>> layer.scaled_operations(outputs=4096, scales=32).energy(**int8)
-Fraction(10011568, 125)
+>>> weights = layer.operations.energy(**int8)
+>>> weights + layer.scale_operations(outputs=4096, scales_per_row=1).energy(**fp16)
+Fraction(72048, 1)
+>>> weights + layer.scale_operations(outputs=4096, scales_per_row=32).energy(**fp16)
+Fraction(135536, 1)
 
 ```
 
-The multiplications are few, 0.02% and 0.78% of the weights, but each costs ten times an
-addition here: the first adds under half a percent to the ternary layer's 70 nanojoules,
-the second 14%, about 80 nanojoules in all, still some 16 times less than ordinary
-weights.
+The multiplications are few, 0.02% and 0.78% of the weights, but each is a float
+multiplication, close to fifty times an 8-bit addition here. One scale for the layer
+adds about 3% to its 70 nanojoules; a scale for every 128 weights almost doubles them, to
+136 nanojoules, and ternary weights then save some 9.5 times against the ordinary 8-bit
+weights above, counted without scales of their own, instead of 18.
 
 These are estimates of the arithmetic alone. Moving the weights from memory often costs
 more than computing with them: that is the next section.
@@ -327,7 +332,7 @@ padding before the next tensor and is then counted in the wrong layout.
   model. Reading weights from memory is counted as one read of every weight, at a cost a
   bit that you give.
 - Operations are counted the simple way: every output starts from zero and each weight
-  adds its share, and with `scaled_operations`, each scaled sum adds its share too.
+  adds its share; with `scale_operations`, so does each scaled sum.
   Kernels that reuse partial sums through lookup tables are not counted.
 
 ## Why base 3 never fits bits exactly

@@ -25,6 +25,15 @@ def _cost(value: Number, name: str) -> Fraction:
     return cost
 
 
+def _one_or_more(value: int, name: str) -> int:
+    """Read a count that must be one or more."""
+    count = whole(value, name)
+    if count == 0:
+        msg = f"{name} must be one or more, not 0"
+        raise InvalidNumberError(msg)
+    return count
+
+
 @dataclass(frozen=True, slots=True)
 class Operations:
     """What one pass of an input through some weights costs, counted operation by operation.
@@ -197,48 +206,39 @@ class Weights:
             additions=self.plus, subtractions=self.minus, multiplications=0, skipped=self.zeros
         )
 
-    def scaled_operations(self, *, outputs: int, scales: int) -> Operations:
-        """Return what one input costs to pass through these weights and their scales.
+    def scale_operations(self, *, outputs: int, scales_per_row: int) -> Operations:
+        """Return what the scales of these weights cost for one input.
 
-        The weights are `outputs` rows, one for each output, and each row is split into
-        `scales` equal groups that share a scale: 1 when the whole tensor has one scale,
-        the length of a row divided by the group size when every group of weights has
-        its own. Each group's sum is multiplied by its scale and added to the output,
-        which starts from zero: one multiplication and one addition for each scale of
-        each output, on top of what the weights themselves cost.
+        Ternary weights are -1, 0 or 1 times a scale. The weights are `outputs` rows, one
+        for each output, and each row is split into `scales_per_row` equal groups of one
+        weight or more that share a scale: 1 when the whole tensor has one scale, the
+        length of a row divided by the group size when every group has its own. Each
+        group's sum is multiplied by its scale and added to the output, which starts from
+        zero: one multiplication and one addition for each scale of each output. These
+        come on top of `operations`, and are kept apart from them because they are
+        usually done in another number format: the formats that read_gguf counts store
+        their scales as floats.
 
         Example:
-            >>> Weights(plus=2, zeros=4, minus=2).scaled_operations(outputs=2, scales=2)
-            Operations(additions=6, subtractions=2, multiplications=4, skipped=4)
+            >>> Weights(plus=2, zeros=4, minus=2).scale_operations(outputs=2, scales_per_row=2)
+            Operations(additions=4, subtractions=0, multiplications=4, skipped=0)
 
         """
-        rows = whole(outputs, "outputs")
-        groups = whole(scales, "scales")
-        if groups == 0:
-            msg = "scales must be one or more, not 0"
-            raise InvalidNumberError(msg)
-        if rows == 0 or self.count % rows:
+        rows = _one_or_more(outputs, "outputs")
+        groups = _one_or_more(scales_per_row, "scales_per_row")
+        if self.count % rows:
             msg = (
                 f"cannot split {amount(self.count, 'weight')} evenly into {amount(rows, 'output')}"
             )
             raise InvalidNumberError(msg)
         row = self.count // rows
-        if row % groups:
+        if row < groups or row % groups:
             msg = (
-                f"cannot split rows of {amount(row, 'weight')} evenly"
-                f" into {amount(groups, 'scale')}"
+                f"cannot split rows of {amount(row, 'weight')} into {amount(groups, 'equal group')}"
             )
             raise InvalidNumberError(msg)
-        return Operations(
-            additions=self.plus + rows * groups,
-            subtractions=self.minus,
-            multiplications=rows * groups,
-            skipped=self.zeros,
-        )
-
-    def scale_operations(self, *, outputs: int, scales_per_row: int) -> Operations:
-        """Return what the scales of these weights cost for one input."""
-        raise NotImplementedError
+        scales = rows * groups
+        return Operations(additions=scales, subtractions=0, multiplications=scales, skipped=0)
 
     @property
     def dense_operations(self) -> Operations:
