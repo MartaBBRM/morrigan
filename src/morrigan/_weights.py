@@ -9,7 +9,7 @@ from fractions import Fraction
 from typing import Self
 
 from morrigan._errors import InvalidNumberError, NotTernaryError
-from morrigan._numbers import Number, exact, integer, is_really, whole
+from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
 from morrigan._words import amount
 
@@ -25,15 +25,6 @@ def _cost(value: Number, name: str) -> Fraction:
     return cost
 
 
-def _one_or_more(value: int, name: str) -> int:
-    """Read a count that must be one or more."""
-    count = integer(value, name)
-    if count < 1:
-        msg = f"{name} must be one or more, not {count}"
-        raise InvalidNumberError(msg)
-    return count
-
-
 @dataclass(frozen=True, slots=True)
 class Operations:
     """What one pass of an input through some weights costs, counted operation by operation.
@@ -41,7 +32,7 @@ class Operations:
     Each output starts from zero and every weight adds its share to it: a weight of 1
     adds the input, -1 subtracts it and 0 is skipped. An ordinary weight multiplies the
     input and adds the product. Scaling the outputs afterwards is counted apart, by
-    `Weights.scale_operations` and `Tensor.scale_operations`.
+    `Tensor.scale_operations`.
 
     Example:
         >>> Operations(additions=2, subtractions=1, multiplications=0, skipped=5)
@@ -207,40 +198,6 @@ class Weights:
             additions=self.plus, subtractions=self.minus, multiplications=0, skipped=self.zeros
         )
 
-    def scale_operations(self, *, outputs: int, scales_per_row: int) -> Operations:
-        """Return what the scales of these weights cost for one input.
-
-        Ternary weights are -1, 0 or 1 times a scale. The weights are `outputs` rows, one
-        for each output, and each row is split into `scales_per_row` equal groups of one
-        weight or more that share a scale: 1 when the whole tensor has one scale, the
-        length of a row divided by the group size when every group has its own. Each
-        group's sum is multiplied by its scale and added to the output, which starts from
-        zero: one multiplication and one addition for each scale of each output. These
-        come on top of `operations`, and are kept apart from them because they are
-        usually done in another number format: the formats that read_gguf counts store
-        their scales as floats.
-
-        Example:
-            >>> Weights(plus=2, zeros=4, minus=2).scale_operations(outputs=2, scales_per_row=2)
-            Operations(additions=4, subtractions=0, multiplications=4, skipped=0)
-
-        """
-        rows = _one_or_more(outputs, "outputs")
-        groups = _one_or_more(scales_per_row, "scales_per_row")
-        if self.count % rows:
-            msg = (
-                f"cannot split {amount(self.count, 'weight')} evenly into {amount(rows, 'output')}"
-            )
-            raise InvalidNumberError(msg)
-        row = self.count // rows
-        if row < groups or row % groups:
-            msg = (
-                f"cannot split rows of {amount(row, 'weight')} into {amount(groups, 'equal group')}"
-            )
-            raise InvalidNumberError(msg)
-        scales = rows * groups
-        return Operations(additions=scales, subtractions=0, multiplications=scales, skipped=0)
-
     @property
     def dense_operations(self) -> Operations:
         """What one input would cost to pass through as many ordinary weights.
@@ -259,11 +216,13 @@ class Weights:
 class Tensor:
     """Ternary weights with their shape: how many outputs they feed, and how many scales.
 
-    The weights are `outputs` rows, one for each output, and each row is split into
-    `scales_per_row` equal groups that share a scale: 1 when the whole tensor has one
-    scale, the length of a row divided by the group size when every group has its own.
-    A row of no weights has no scales. `read_safetensors` and `read_gguf` give a Tensor
-    for each tensor they count, its shape and scales read from the file.
+    Ternary weights are -1, 0 or 1 times a scale. The weights are `outputs` rows, one for
+    each output, and each row is split into `scales_per_row` equal groups of one weight or
+    more that share a scale: 1 when the whole tensor has one scale, the length of a row
+    divided by the group size when every group has its own. A row of no weights has no
+    scales. `read_safetensors` and `read_gguf` give a Tensor for each tensor they count,
+    its shape and scales read from the file; for weights counted another way, give the
+    shape yourself.
 
     Example:
         >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scales_per_row=2)
@@ -279,7 +238,7 @@ class Tensor:
     scales_per_row: int
 
     def __post_init__(self) -> None:
-        """Check that the weights split into the outputs, and each row into the scales."""
+        """Check that the weights split evenly into the outputs, and each row into the scales."""
         if not is_really(self.weights, Weights):
             msg = f"weights must be Weights, not {type(self.weights).__name__}"
             raise TypeError(msg)
@@ -288,21 +247,29 @@ class Tensor:
         object.__setattr__(self, "outputs", outputs)
         object.__setattr__(self, "scales_per_row", scales)
         count = self.weights.count
-        if count and not outputs:
-            msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
+        if not outputs:
+            # No outputs, no rows: only the weights are left to check.
+            if count:
+                msg = f"cannot split {amount(count, 'weight')} into 0 outputs"
+                raise InvalidNumberError(msg)
+            return
+        if count % outputs:
+            msg = f"cannot split {amount(count, 'weight')} evenly into {amount(outputs, 'output')}"
             raise InvalidNumberError(msg)
-        if count:
-            # Refuses rows that do not split into the scales, with the reason.
-            self.weights.scale_operations(outputs=outputs, scales_per_row=scales)
-        elif outputs and scales:
-            msg = f"rows of 0 weights have no scales, not {scales}"
+        row = count // outputs
+        # Each group holds one weight or more, so a row of none has no groups.
+        if (scales == 0) != (row == 0) or scales > row or (scales and row % scales):
+            msg = (
+                f"cannot split rows of {amount(row, 'weight')} into {amount(scales, 'equal group')}"
+            )
             raise InvalidNumberError(msg)
 
     def scale_operations(self) -> Operations:
         """Return what the scales of this tensor cost for one input.
 
-        As `Weights.scale_operations`: one multiplication and one addition for each scale
-        of each output, on top of the operations of the weights themselves.
+        Each group's sum is multiplied by its scale and added to its output, which starts
+        from zero: one multiplication and one addition for each scale of each output, on
+        top of the operations of the weights themselves.
         """
         scales = self.outputs * self.scales_per_row
         return Operations(additions=scales, subtractions=0, multiplications=scales, skipped=0)

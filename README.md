@@ -138,19 +138,20 @@ from the number format, 16-bit floats against 8-bit integers, not from the weigh
 ternary. Compare in the same format to see what ternary weights alone save.
 
 Ternary weights are really -1, 0 or 1 times a scale, and each sum has to be multiplied by
-its scale at the end. `scale_operations` counts that apart, given how many outputs the
-layer has and how many scales each output's row is split into: one multiplication and
-one addition for each. Apart, because scales are not ternary: the files Morrigan reads
+its scale at the end. `Tensor` counts that apart, given how many outputs the layer has
+and how many scales each output's row is split into: one multiplication and one addition
+for each. Apart, because scales are not ternary: the files Morrigan reads
 store them as floats, so here they are priced as 16-bit floats while the weights stay
 8-bit integers. With one scale for the whole layer, as in BitNet b1.58, that is a
 multiplication for each of its 4096 outputs; with one scale for every 128 weights of a
 row, as in PTQ1_0, 32 for each:
 
 ```python
+>>> from morrigan import Tensor
 >>> weights = layer.operations.energy(**int8)
->>> weights + layer.scale_operations(outputs=4096, scales_per_row=1).energy(**fp16)
+>>> weights + Tensor(layer, outputs=4096, scales_per_row=1).scale_operations().energy(**fp16)
 Fraction(72048, 1)
->>> weights + layer.scale_operations(outputs=4096, scales_per_row=32).energy(**fp16)
+>>> weights + Tensor(layer, outputs=4096, scales_per_row=32).scale_operations().energy(**fp16)
 Fraction(135536, 1)
 
 ```
@@ -331,8 +332,8 @@ to the arithmetic of the weights:
 
 ```
 
-Finer scales let a model fit its weights more closely; here they cost about as much
-energy as the ternary weights themselves.
+Finer scales let a model fit its weights more closely; here they cost more than four
+fifths of the energy of the ternary weights themselves.
 
 GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
 llama.cpp itself over time, give some of the numbers above 35 to different types.
@@ -360,7 +361,7 @@ padding before the next tensor and is then counted in the wrong layout.
   model. Reading weights from memory is counted as one read of every weight, at a cost a
   bit that you give.
 - Operations are counted the simple way: every output starts from zero and each weight
-  adds its share; with `scale_operations`, so does each scaled sum.
+  adds its share; with `Tensor.scale_operations`, so does each scaled sum.
   Kernels that reuse partial sums through lookup tables are not counted.
 
 ## Why base 3 never fits bits exactly

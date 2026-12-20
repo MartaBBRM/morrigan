@@ -22,8 +22,8 @@ Number = SupportsIndex | _Ratio
 """A number read at its exact value: an int, float, Fraction, Decimal or NumPy number."""
 
 
-def integer(value: SupportsIndex, name: str) -> int:
-    """Read a whole number, of any sign.
+def whole(value: SupportsIndex, name: str) -> int:
+    """Read a count that must be a whole number of zero or more.
 
     An int subclass is read through ``operator.index``, which gives its value as a plain
     int whatever the subclass claims, and a bool is refused: it is not a count. Anything
@@ -33,15 +33,10 @@ def integer(value: SupportsIndex, name: str) -> int:
         msg = f"{name} must be a whole number, not a bool"
         raise TypeError(msg)
     try:
-        return operator.index(value)
+        number = operator.index(value)
     except TypeError:
         msg = f"{name} must be a whole number, not {type(value).__name__}"
         raise TypeError(msg) from None
-
-
-def whole(value: SupportsIndex, name: str) -> int:
-    """Read a count that must be a whole number of zero or more."""
-    number = integer(value, name)
     if number < 0:
         msg = f"{name} must be zero or more, not {number}"
         raise InvalidNumberError(msg)
