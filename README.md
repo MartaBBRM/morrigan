@@ -208,13 +208,15 @@ fewest bits possible would read this much less than storing them at 2 bits a wei
 `read_safetensors` counts the weights of every packed tensor in a safetensors file, the
 way models of the BitNet b1.58 family are published: four weights to a byte. It reads only
 those bytes, a piece at a time, and leaves out the embeddings, norms and scales, which are
-not ternary:
+not ternary. Each tensor comes as a `Tensor`: its weights, how many outputs they feed and
+how many scales each row has, read from the file's shapes:
 
 ```py
 from morrigan import Weights, read_safetensors
 
 layers = read_safetensors("model.safetensors")
-model = sum(layers.values(), Weights(plus=0, zeros=0, minus=0))
+model = sum((layer.weights for layer in layers.values()), Weights(plus=0, zeros=0, minus=0))
+scales = sum(layer.scale_operations().multiplications for layer in layers.values())
 ```
 
 For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it finds
@@ -243,6 +245,9 @@ For [BitNet b1.58 2B4T](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T), it
 - Counted tensor by tensor in the same file, zeros range from 36% (the value projections
   of some attention layers) to 60% (the feed-forward tensors of `model.layers.1`, the
   second layer): an average hides how much they differ.
+- The model has one scale for each tensor, so `scales` is one multiplication for each
+  output of each tensor: 683,520 for an input, next to 1,204,351,506 additions and
+  subtractions.
 - The file stores the weights in 521,011,200 bytes, at 2 bits a weight. The fewest
   possible, 3,303,132,858 bits, are 412,891,608 bytes rounded up to whole bytes, close to
   the 0.4 GB of non-embedding memory in Table 1 of the
@@ -264,7 +269,9 @@ from. It counts the tensors of six types that hold ternary weights:
   weights reads as five digits whatever its value, so none is refused, though llama.cpp
   writes only 243 of the 256 values; a byte of four weights, only 81.
 
-The scales stored next to the weights are left out, along with every other tensor.
+The scales stored next to the weights are not read, nor is any other tensor, but each
+tensor comes as a `Tensor` that knows how many scales its rows have: one for each block,
+or one in I2_S.
 
 ```py
 from morrigan import read_gguf
@@ -305,6 +312,27 @@ About a third of the weights are zeros, and every tensor is close to that, from 
 [whitepaper](https://github.com/PrismML-Eng/Bonsai-demo/blob/main/bonsai-2-small-whitepaper.pdf)
 describes the format and a Hadamard rotation of the weights, but not how each weight
 becomes -1, 0 or 1: Morrigan shows what came out, not why.
+
+Bonsai also has many more scales: one for every 128 weights in the PTQ1_0 file, so
+14,688,256 scale multiplications for an input, some 21 times the 683,520 of BitNet b1.58
+2B4T with its one scale for each tensor. With the 7 nm estimates from the section on
+energy, weights as 8-bit integers and scales as 16-bit floats, the scales add this much
+to the arithmetic of the weights:
+
+```python
+>>> from morrigan import Operations
+>>> def scales(count):
+...     return Operations(additions=count, subtractions=0, multiplications=count, skipped=0)
+>>> [
+...     f"{float(scales(count).energy(**fp16) / weights.operations.energy(**int8)):.0%}"
+...     for count, weights in ((683_520, model), (14_688_256, bonsai))
+... ]
+['4%', '83%']
+
+```
+
+Finer scales let a model fit its weights more closely; here they cost about as much
+energy as the ternary weights themselves.
 
 GGUF gives each type a number, and programs built on copies of llama.cpp's code, and
 llama.cpp itself over time, give some of the numbers above 35 to different types.
