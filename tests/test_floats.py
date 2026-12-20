@@ -4,10 +4,13 @@ import os
 import struct
 import sys
 import tempfile
+import tracemalloc
+from array import array
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from hypothesis import given
@@ -157,6 +160,51 @@ class TestCounting:
         )
 
 
+class TestMemory:
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_reads_a_long_row_a_piece_at_a_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # One row of a million floats, 2 MB, read in pieces of 64 kB.
+        monkeypatch.setattr(morrigan._files, "CHUNK", 1 << 16)  # noqa: SLF001
+        row = _floats([0.5, -0.5, 0.0, 0.0]) * 250_000
+        path = _write(tmp_path / "model.safetensors", {"w": ("F16", [1, 1_000_000], row)})
+
+        tracemalloc.start()
+        try:
+            counted = read_safetensors(path, float_scales=1)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert counted["w"].scaled_sums == 1
+        assert peak < 1_000_000
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_gives_up_on_many_different_values_without_tallying_them_all(
+        self, tmp_path: Path
+    ) -> None:
+        # A million different floats in one piece, as an ordinary matrix holds.
+        raw = array("I", range(0x3F80_0000, 0x3F80_0000 + 1_000_000)).tobytes()
+        if sys.byteorder == "big":
+            swapped = array("I", raw)
+            swapped.byteswap()
+            raw = swapped.tobytes()
+        path = _write(tmp_path / "model.safetensors", {"w": ("F32", [1, 1_000_000], raw)})
+
+        tracemalloc.start()
+        try:
+            counted = read_safetensors(path, float_scales=6)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert counted == {}
+        # The 4 MB read, and twice that as it is turned into numbers, but no tally of a
+        # million values, which takes some 50 MB.
+        assert peak < 20_000_000
+
+
 class TestLeftOut:
     def test_reads_no_floats_by_default(self, tmp_path: Path) -> None:
         path = _one(tmp_path, [1, 2], [0.5, -0.5])
@@ -261,8 +309,8 @@ _SCALES = [0.5, 0.25, 0.125, 0.0625]
 
 @given(st.data())
 def test_counts_every_weight_and_scaled_sum_of_a_ternary_matrix(data: st.DataObject) -> None:
-    rows = data.draw(st.integers(min_value=1, max_value=6))
-    row_length = data.draw(st.integers(min_value=1, max_value=6))
+    rows = data.draw(st.integers(min_value=1, max_value=8))
+    row_length = data.draw(st.integers(min_value=1, max_value=12))
     cells = data.draw(
         st.lists(
             st.tuples(st.sampled_from([-1, 0, 1]), st.sampled_from(_SCALES)),
@@ -271,12 +319,14 @@ def test_counts_every_weight_and_scaled_sum_of_a_ternary_matrix(data: st.DataObj
         )
     )
     dtype = data.draw(st.sampled_from(sorted(_PACKERS)))
+    # Pieces of a few floats each, so that rows begin and end anywhere in a piece.
+    chunk = data.draw(st.integers(min_value=1, max_value=16)) * 4
     values = [float(weight * scale) for weight, scale in cells]
     rows_of_cells = [cells[at : at + row_length] for at in range(0, len(cells), row_length)]
     sums = sum(len({scale for weight, scale in row if weight}) for row in rows_of_cells)
     weights = [weight for weight, _ in cells]
 
-    with _folder() as folder:
+    with _folder() as folder, mock.patch.object(morrigan._files, "CHUNK", chunk):  # noqa: SLF001
         path = _one(folder, [rows, row_length], values, dtype)
         counted = read_safetensors(path, float_scales=len(_SCALES))
 
