@@ -11,6 +11,7 @@ from typing import Self
 from morrigan._errors import InvalidNumberError, NotTernaryError
 from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
+from morrigan._words import amount
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
@@ -197,8 +198,43 @@ class Weights:
         )
 
     def scaled_operations(self, *, outputs: int, scales: int) -> Operations:
-        """Return what one input costs to pass through these weights and their scales."""
-        raise NotImplementedError
+        """Return what one input costs to pass through these weights and their scales.
+
+        The weights are `outputs` rows, one for each output, and each row is split into
+        `scales` equal groups that share a scale: 1 when the whole tensor has one scale,
+        the length of a row divided by the group size when every group of weights has
+        its own. Each group's sum is multiplied by its scale and added to the output,
+        which starts from zero: one multiplication and one addition for each scale of
+        each output, on top of what the weights themselves cost.
+
+        Example:
+            >>> Weights(plus=2, zeros=4, minus=2).scaled_operations(outputs=2, scales=2)
+            Operations(additions=6, subtractions=2, multiplications=4, skipped=4)
+
+        """
+        rows = whole(outputs, "outputs")
+        groups = whole(scales, "scales")
+        if groups == 0:
+            msg = "scales must be one or more, not 0"
+            raise InvalidNumberError(msg)
+        if rows == 0 or self.count % rows:
+            msg = (
+                f"cannot split {amount(self.count, 'weight')} evenly into {amount(rows, 'output')}"
+            )
+            raise InvalidNumberError(msg)
+        row = self.count // rows
+        if row % groups:
+            msg = (
+                f"cannot split rows of {amount(row, 'weight')} evenly"
+                f" into {amount(groups, 'scale')}"
+            )
+            raise InvalidNumberError(msg)
+        return Operations(
+            additions=self.plus + rows * groups,
+            subtractions=self.minus,
+            multiplications=rows * groups,
+            skipped=self.zeros,
+        )
 
     @property
     def dense_operations(self) -> Operations:

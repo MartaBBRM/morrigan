@@ -30,7 +30,6 @@ class TestCountingOperations:
 _TWELVE = Weights(plus=3, zeros=5, minus=4)
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 class TestScaledOperations:
     def test_multiplies_each_output_by_one_scale_for_the_whole_tensor(self) -> None:
         # 3 outputs of 4 weights, one scale: each output's sum is scaled and added once.
@@ -170,7 +169,6 @@ def test_ternary_weights_never_cost_more_than_ordinary_ones(
     assert ternary <= ordinary
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
 @given(
     st.integers(min_value=1, max_value=50),
     st.integers(min_value=1, max_value=50),
