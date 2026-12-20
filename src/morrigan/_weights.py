@@ -245,10 +245,10 @@ class Tensor:
     multiplied by the scale: `scaled_sums` counts those sums, for all the rows. One scale
     for the whole tensor still scales the sum of every output, so `scaled_sums` is
     `outputs`; one scale for every 128 weights of a row makes it the number of weights
-    divided by 128. Each scaled sum holds one weight or more, and weights other than zero
-    are in one. `read_safetensors` and `read_gguf` give a Tensor for each tensor they
-    count, its shape and scaled sums read from the file; for weights counted another way,
-    give them yourself.
+    divided by 128. Each scaled sum holds one weight or more, all in one row, so the weights
+    other than zero need at least as many as the fewest rows that hold them.
+    `read_safetensors` and `read_gguf` give a Tensor for each tensor they count, its shape
+    and scaled sums read from the file; for weights counted another way, give them yourself.
 
     Example:
         >>> tensor = Tensor(Weights(plus=2, zeros=4, minus=2), outputs=2, scaled_sums=4)
@@ -286,8 +286,17 @@ class Tensor:
         if sums > count:
             msg = f"{amount(count, 'weight')} cannot make {amount(sums, 'scaled sum')}"
             raise InvalidNumberError(msg)
-        if not sums and self.weights.zeros < count:
-            msg = "weights other than zero need a scaled sum"
+        # A scaled sum lies in one row, so the weights other than zero need at least as
+        # many as the fewest rows that can hold them. With a scale for the whole tensor,
+        # giving 1 for one scale, rather than one scaled sum an output, is caught here.
+        nonzero = count - self.weights.zeros
+        fewest = -(-nonzero // (count // outputs)) if nonzero else 0
+        if sums < fewest:
+            msg = (
+                f"weights other than zero, {number(nonzero)} in rows of"
+                f" {number(count // outputs)}, need at least {amount(fewest, 'scaled sum')},"
+                f" not {number(sums)}"
+            )
             raise InvalidNumberError(msg)
 
     def lut_operations(self, *, weights_per_lookup: int) -> Operations:

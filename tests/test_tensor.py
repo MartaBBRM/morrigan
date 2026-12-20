@@ -66,7 +66,6 @@ class TestTensor:
         assert Tensor(weights, outputs=outputs, scaled_sums=sums).scaled_sums == sums
 
 
-@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
 class TestOneScaleForTheTensor:
     # 4096 outputs of 4096 weights, 10 million of them other than zero, as in the README.
     _LAYER = Weights(plus=5_000_000, zeros=6_777_216, minus=5_000_000)
@@ -124,41 +123,29 @@ class TestRefusals:
             (_TWELVE, 3, 13, "12 weights cannot make 13 scaled sums"),
             (Weights(plus=1, zeros=0, minus=0), 1, 2, "1 weight cannot make 2 scaled sums"),
             (_NONE, 5, 1, "0 weights cannot make 1 scaled sum"),
-            pytest.param(
+            (
                 _TWELVE,
                 3,
                 0,
                 "weights other than zero, 7 in rows of 4, need at least 2 scaled sums, not 0",
-                marks=pytest.mark.xfail(
-                    strict=True, raises=(AssertionError, pytest.fail.Exception)
-                ),
             ),
-            pytest.param(
+            (
                 _TWELVE,
                 3,
                 1,
                 "weights other than zero, 7 in rows of 4, need at least 2 scaled sums, not 1",
-                marks=pytest.mark.xfail(
-                    strict=True, raises=(AssertionError, pytest.fail.Exception)
-                ),
             ),
-            pytest.param(
+            (
                 _TWELVE,
                 1,
                 0,
                 "weights other than zero, 7 in rows of 12, need at least 1 scaled sum, not 0",
-                marks=pytest.mark.xfail(
-                    strict=True, raises=(AssertionError, pytest.fail.Exception)
-                ),
             ),
-            pytest.param(
+            (
                 Weights(plus=2, zeros=0, minus=2),
                 4,
                 3,
                 "weights other than zero, 4 in rows of 1, need at least 4 scaled sums, not 3",
-                marks=pytest.mark.xfail(
-                    strict=True, raises=(AssertionError, pytest.fail.Exception)
-                ),
             ),
         ],
     )
