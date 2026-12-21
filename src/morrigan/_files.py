@@ -35,7 +35,7 @@ def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
     """Open a regular file for reading in binary, and give it with its size in bytes.
 
     Anything else, such as a pipe, is refused with InvalidFileError, and so is a file
-    found written to once the reading is done. A path that cannot be opened as a file at
+    found changed once the reading is done. A path that cannot be opened as a file at
     all raises the usual OSError.
     """
     # open() keeps the file binary on every system; the opener only adds the flag.
@@ -45,7 +45,8 @@ def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
             msg = "the path does not lead to a regular file"
             raise InvalidFileError(msg)
         yield file, found.st_size
-        # Counts from a file written to while it was read would describe no version of it.
+        # Counts from a file written to while it was read would describe no version of it;
+        # see _version for the other changes refused with it.
         if _version(os.fstat(file.fileno())) != _version(found):
             msg = "the file changed while it was read"
             raise InvalidFileError(msg)
@@ -54,10 +55,14 @@ def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
 def _version(found: os.stat_result) -> tuple[int, int, int]:
     """Tell versions of a file apart by its size and the times of its last changes.
 
-    A write moves the time the data last changed, and the time the file last changed,
-    which nothing but the system sets: a program that puts the first back moves the
-    second. A write that keeps the size, in the same tick of a coarse clock as the last
-    change, can still go unseen, and on Windows the second time is when the file was made.
+    A write moves the time the data last changed. Every change the system notes for the
+    file moves the time the file last changed, which nothing but the system sets, so a
+    program that writes and puts the first time back is still seen. That second time also
+    moves with new permissions, a link added or removed, or the file replaced or removed
+    at its path: such a file may have been read whole, as one version, but it is refused
+    too, as it is no longer the file at the path. A write that keeps the size, in the same
+    tick of a coarse clock as the change before it, can go unseen, and on Windows the
+    second time is when the file was made.
     """
     return found.st_size, found.st_mtime_ns, found.st_ctime_ns
 

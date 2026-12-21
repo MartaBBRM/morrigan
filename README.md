@@ -458,9 +458,11 @@ TriLM 1.1B. With 2, `read_safetensors` finds all 168, with 968,884,224 weights:
   value is zero or plus or minus one of at most `float_scales` scales; any other matrix
   is left out, not rounded.
 - A damaged or malformed model file is refused with `InvalidFileError`, and a packed
-  weight of 2 with `NotTernaryError`. A file that ends, or is written to, while it is read
-  is refused with `InvalidFileError` too, so nothing is counted from it. A write is seen
-  by the file's size and the times the system keeps for it: one that keeps the size, in
+  weight of 2 with `NotTernaryError`. A file that ends or changes while it is read is
+  refused with `InvalidFileError` too, so nothing is counted from it. A change is any the
+  system notes for the file: a write, but also new permissions, or the file replaced or
+  removed at its path, even when the bytes read were one whole version. It is seen by the
+  file's size and the times the system keeps for it, so a write that keeps the size, in
   the same tick of a coarse clock as the change before it, can go unseen.
 - It counts; it does not measure. Speed and energy on a real machine depend on the
   hardware, the kernels, the caches and how inputs are batched, which Morrigan does not

@@ -13,10 +13,11 @@ Notable changes to morrigan. The format follows
 
 ### Fixed
 
-- `read_safetensors` and `read_gguf` refuse a file written to while it is read with
-  `InvalidFileError`, as far as its size and the times the system keeps for it show.
-  A file written over in place, at the same size, was counted part from before the write
-  and part from after.
+- `read_safetensors` and `read_gguf` refuse a file that changes while it is read with
+  `InvalidFileError`, as far as its size and the times the system keeps for it show: a
+  write, or any other change the system notes for the file, such as new permissions or
+  the file replaced at its path. A file written over in place, at the same size, was
+  counted part from before the write and part from after.
 
 ## [0.1.0] - 2026-12-21
 
