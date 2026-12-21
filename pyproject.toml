@@ -37,6 +37,7 @@ classifiers = [
 [project.urls]
 Source = "https://github.com/MartaBBRM/morrigan"
 Issues = "https://github.com/MartaBBRM/morrigan/issues"
+Changelog = "https://github.com/MartaBBRM/morrigan/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [

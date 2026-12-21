@@ -1,0 +1,36 @@
+name: Bug report
+description: Something gives a wrong result, raises the wrong error or crashes.
+labels: [bug]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Smallest code that shows the problem
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Paste the full traceback if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: Model file, if the problem is in reading one
+      description: Where it can be downloaded, or its first bytes and the size of the file.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: morrigan and Python, e.g. morrigan 0.1.0 on Python 3.13.
+    validations:
+      required: true
