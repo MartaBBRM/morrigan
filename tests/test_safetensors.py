@@ -783,7 +783,6 @@ def _replaced(path: Path) -> None:
     ],
     ids=["written over", "permissions", "replaced", "removed"],
 )
-@pytest.mark.usefixtures("no_hang")
 def test_refuses_a_file_that_changes_while_it_is_read(
     tmp_path: Path,
     changed_while_read: Callable[[Path, Callable[[], object]], None],

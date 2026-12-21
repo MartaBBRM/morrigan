@@ -1,6 +1,7 @@
 import decimal
 import signal
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -84,11 +85,15 @@ def _after_the_next_tick(path: Path) -> None:
 
     A file system stamps times from a clock that can tick every few milliseconds, so a
     change in the same tick as the one before it leaves the times as they were. Past the
-    tick, any change is sure to move them.
+    tick, any change is sure to move them. The coarsest common clock, FAT's, ticks every
+    two seconds; one that does not get there in three, as after the time was set back,
+    fails the test rather than leaving it to hang.
     """
     stamp = path.with_name(path.name + ".tick")
     changed = path.stat().st_ctime_ns
-    while True:
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
         stamp.write_bytes(b"")
         if stamp.stat().st_mtime_ns > changed:
             return
+    pytest.fail("the clock that stamps files did not tick past the last change")
