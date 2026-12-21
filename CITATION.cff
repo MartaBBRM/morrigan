@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use morrigan in your work, please cite it as below."
+title: "morrigan: count exactly what ternary weights cost"
+type: software
+authors:
+  - family-names: "Błahuta"
+    given-names: "Marta"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-21"
+repository-code: "https://github.com/MartaBBRM/morrigan"
+keywords:
+  - ternary weights
+  - ternary neural networks
+  - 1.58-bit
+  - quantization
+  - energy
+  - GGUF
+  - safetensors

@@ -4,7 +4,7 @@ Notable changes to morrigan. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-21
 
 First public release.
 
@@ -37,4 +37,4 @@ First public release.
 - Every count is exact: ints, floats, Fractions, Decimals and NumPy numbers are read at
   their exact value. NumPy is not a dependency; nothing is.
 
-[Unreleased]: https://github.com/MartaBBRM/morrigan/commits/main
+[0.1.0]: https://github.com/MartaBBRM/morrigan/releases/tag/v0.1.0
