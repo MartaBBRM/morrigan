@@ -26,6 +26,9 @@ _MOST_DECIMAL_DIGITS = 100_000
 # The digit 0, as a byte: the digits of a Decimal, from its tuple, fit in bytes.
 _ZERO_DIGIT = bytes([0])
 
+# Not exported, on purpose: the public API stays small, and the alias would promise more
+# than it checks. isinstance(True, Number) is true, yet bools are refused, as are NumPy
+# arrays of several numbers and Decimals too long to read; only exact() decides.
 Number = SupportsIndex | _Ratio
 """A number read at its exact value: an int, float, Fraction, Decimal or NumPy number."""
 
