@@ -17,7 +17,8 @@ Notable changes to morrigan. The format follows
   `InvalidFileError`, as far as its size and the times the system keeps for it show: a
   write, or any other change the system notes for the file, such as new permissions or
   the file replaced at its path. A file written over in place, at the same size, was
-  counted part from before the write and part from after.
+  counted part from before the write and part from after. The change is reported even
+  when the bytes written would be refused, such as a code for 2.
 
 ## [0.1.0] - 2026-12-21
 
