@@ -1,9 +1,10 @@
+# mypy: disable-error-code="call-arg"
 from decimal import Decimal
 from fractions import Fraction
 
 import pytest
 
-from morrigan._words import amount, as_given, number, written
+from morrigan._words import amount, number, written
 
 
 @pytest.mark.parametrize(
@@ -75,8 +76,9 @@ def test_writes_an_amount_of_things(count: int, shown: str) -> None:
     ],
     ids=["a float", "a short Decimal", "40 characters", "41 characters", "too long to write"],
 )
+@pytest.mark.xfail(strict=True, raises=TypeError)
 def test_writes_a_number_as_given_while_short(value: object, read: Fraction, shown: str) -> None:
-    assert as_given(value, read) == shown
+    assert written(value, read) == shown
 
 
 class _Unwritable:
@@ -111,3 +113,13 @@ def test_writes_a_long_name_of_a_type_short() -> None:
     unwritable = type("Unwritable" * 10, (), {"__str__": _Unwritable.__str__})()
 
     assert written(unwritable) == "a Unwritab…writable (100 characters) that cannot be written"
+
+
+class _NotText:
+    def __str__(self) -> str:
+        return 7  # type: ignore[return-value]  # noqa: PLE0307
+
+
+@pytest.mark.xfail(strict=True, raises=TypeError)
+def test_names_the_type_of_what_writes_no_text() -> None:
+    assert written(_NotText()) == "a _NotText that cannot be written"

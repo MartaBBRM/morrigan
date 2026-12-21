@@ -162,6 +162,13 @@ class TestPacking:
 
         assert str(caught.value) == "7 bits cannot hold 5 ternary weights, which need at least 8"
 
+    @pytest.mark.xfail(strict=True, raises=AssertionError)
+    def test_refuses_a_block_of_one_bit_for_one_weight(self) -> None:
+        with pytest.raises(InvalidNumberError) as caught:
+            Packing("one", weights=1, bits=1)
+
+        assert str(caught.value) == "1 bit cannot hold 1 ternary weight, which needs at least 2"
+
     def test_takes_a_block_with_exactly_enough_bits(self) -> None:
         assert Packing("tight", weights=41, bits=65).bits_for(41) == 65
 

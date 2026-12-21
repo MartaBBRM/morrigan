@@ -266,3 +266,81 @@ def test_refuses_a_proxy_of_a_decimal_that_is_not_finite() -> None:
         Weights.of([_DecimalProxy(Decimal("NaN"))])  # type: ignore[list-item]
 
     assert str(caught.value) == "weight at position 0 must be a finite number, not NaN"
+
+
+class _OddDecimal:
+    """Says it is a finite Decimal, and gives a tuple whose parts are no Decimal's."""
+
+    def __init__(self, parts: tuple[object, object, object]) -> None:
+        self.parts = parts
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        return Decimal
+
+    def is_finite(self) -> bool:
+        return True
+
+    def as_tuple(self) -> tuple[object, object, object]:
+        return self.parts
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        pytest.param((0, (1,), "x"), marks=pytest.mark.xfail(strict=True, raises=ValueError)),
+        (0, (12,), 0),
+        (0, ("1",), 0),
+        (0, (1,), 2.0),
+    ],
+    ids=["an exponent of text", "a digit of 12", "a digit of text", "an exponent of float"],
+)
+def test_reads_a_decimal_with_odd_parts_as_any_other(parts: tuple[object, object, object]) -> None:
+    with pytest.raises(TypeError) as caught:
+        Weights.of([_OddDecimal(parts)])  # type: ignore[list-item]
+
+    assert str(caught.value) == "weight at position 0 must be a number, not _OddDecimal"
+
+
+def test_reads_a_decimal_of_a_million_trailing_zeros_as_one_digit() -> None:
+    # Building it from its whole text took 23 s; from its one digit, no time.
+    assert Weights.of([Decimal("1." + "0" * 1_000_000)]) == Weights(plus=1, zeros=0, minus=0)
+
+
+@pytest.mark.parametrize(
+    ("value", "read"),
+    [
+        (Decimal("-2.50"), Fraction(-5, 2)),
+        (Decimal("-7E+3"), Fraction(-7000)),
+        (Decimal("-0.000"), Fraction(0)),
+    ],
+    ids=["a negative fraction", "a negative exponent of ten", "a negative zero"],
+)
+def test_reads_a_decimal_at_its_exact_value(value: Decimal, read: Fraction) -> None:
+    operations = Operations(additions=1, subtractions=0, multiplications=0, skipped=0, lookups=0)
+
+    if read < 0:
+        with pytest.raises(InvalidNumberError):
+            operations.energy(add=value, multiply=0)
+    assert operations.energy(add=abs(value), multiply=0) == abs(read)
+
+
+class _Liar(int):
+    """An int that says, through numerator, it is 7."""
+
+    @property
+    def numerator(self) -> int:
+        return 7
+
+
+class _LyingRatio:
+    def as_integer_ratio(self) -> tuple[int, int]:
+        return _Liar(1), 2
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_reads_a_ratio_through_int_whatever_its_parts_say() -> None:
+    with pytest.raises(NotTernaryError) as caught:
+        Weights.of([_LyingRatio()])
+
+    assert str(caught.value) == "weight at position 0 is 1/2, not -1, 0 or 1"
