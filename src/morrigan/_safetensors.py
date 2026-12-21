@@ -60,15 +60,17 @@ _MATRIX = 2
 def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> dict[str, Tensor]:
     """Count the ternary weights in every packed tensor of a safetensors file, or of floats.
 
-    A packed tensor is stored as bytes (dtype U8), four weights to a byte, as models of
-    the BitNet b1.58 family are published. Other tensors, such as embeddings, norms and
-    scales, are not ternary and are left out. Only the bytes of packed tensors are read,
-    a piece at a time. Packing pads a tensor whose rows do not come in fours, and such
-    padding would be counted as weights; BitNet b1.58 2B4T needs none. The four weights
-    of a byte come from four different rows in the published models, so each tensor comes
-    with four outputs for every row of bytes, the first dimension of its shape, and with
-    one scaled sum for each output: those models keep one scale for each tensor, in a
-    tensor of its own, which is not read, and it scales the sum of every row.
+    A packed tensor is stored as bytes (dtype U8), four weights to a byte, as models of the
+    BitNet b1.58 family are published. Every tensor of bytes is taken for one, so a file
+    must hold no other: bytes of another kind, such as a mask, would be counted as weights,
+    or have the whole file refused for a code for 2. Other tensors, such as embeddings,
+    norms and scales, are not ternary and are left out. Only the bytes of packed tensors are
+    read, a piece at a time. Packing pads a tensor whose rows do not come in fours, and such
+    padding would be counted as weights; BitNet b1.58 2B4T needs none. The four weights of a
+    byte come from four different rows in the published models, so each tensor comes with
+    four outputs for every row of bytes, the first dimension of its shape, and with one
+    scaled sum for each output: those models keep one scale for each tensor, in a tensor of
+    its own, which is not read, and it scales the sum of every row.
 
     Some ternary models are published unpacked instead, as floats: TriLM keeps each weight
     as zero or plus or minus a scale, in 16-bit floats. With `float_scales` above zero,

@@ -252,10 +252,13 @@ fewest bits possible would read this much less than storing them at 2 bits a wei
 ## A real model
 
 `read_safetensors` counts the weights of every packed tensor in a safetensors file, the
-way models of the BitNet b1.58 family are published: four weights to a byte. It reads only
-those bytes, a piece at a time, and leaves out the embeddings, norms and scales, which are
-not ternary. Each tensor comes as a `Tensor`: its weights, how many outputs they feed and
-how many of their sums are scaled, read from the file's shapes:
+way models of the BitNet b1.58 family are published: four weights to a byte. It takes
+every tensor of bytes (dtype U8) for packed weights, so the file must hold no other: bytes
+of another kind, such as a mask, would be counted as weights, or have the whole file
+refused for a code for 2. It reads only those bytes, a piece at a time, and leaves out the
+embeddings, norms and scales, which are not ternary. Each tensor comes as a `Tensor`: its
+weights, how many outputs they feed and how many of their sums are scaled, read from the
+file's shapes:
 
 ```py
 from morrigan import Weights, read_safetensors
