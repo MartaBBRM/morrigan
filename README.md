@@ -106,11 +106,12 @@ Energy depends on the chip, so Morrigan does not guess it: give it what one addi
 one multiplication cost, in any unit, and it adds them up exactly. A subtraction costs
 what an addition does, and a skipped weight costs nothing.
 
-For example, with the estimates for a 7 nm chip that papers on ternary networks give, as
-[BitNet](https://arxiv.org/abs/2310.11453) does in Table 2, citing Horowitz (ISSCC 2014)
-and Zhang et al. (2022), in picojoules: 8-bit integer addition 0.007 and multiplication
-0.07; 16-bit float addition 0.16 and multiplication 0.34. Here is one input through the
-ternary layer, and through as many ordinary weights, both computing with 8-bit integers:
+For example, with the estimates for a 7 nm chip in Table 2 of
+[BitNet](https://arxiv.org/abs/2310.11453), the 1-bit model that BitNet b1.58 builds on,
+which cite Horowitz (ISSCC 2014) and Zhang et al. (2022), in picojoules: 8-bit integer
+addition 0.007 and multiplication 0.07; 16-bit float addition 0.16 and multiplication
+0.34. Here is one input through the ternary layer, and through as many ordinary weights,
+both computing with 8-bit integers:
 
 ```python
 >>> from fractions import Fraction
@@ -359,10 +360,10 @@ becomes -1, 0 or 1: Morrigan shows what came out, not why.
 Bonsai also has many more scales: one for every 128 weights in the PTQ1_0 file, so
 14,688,256 scale multiplications for an input, some 21 times the 683,520 of BitNet b1.58
 2B4T with its one scale for each tensor. 3,973,120 of them are in `token_embd`, which
-Bonsai also uses as its output layer, ternary there where BitNet b1.58 2B4T keeps its own
-in 16-bit floats; without it, Bonsai has some 16 times as many. With the 7 nm estimates
-from the section on energy, weights as 8-bit integers and scales as 16-bit floats, the
-scales add this much to the arithmetic of the weights:
+Bonsai also uses as its output layer, ternary there where BitNet b1.58 2B4T keeps it in
+16-bit floats; without it, Bonsai has some 16 times as many. With the 7 nm estimates from
+the section on energy, weights as 8-bit integers and scales as 16-bit floats, the scales
+add this much to the arithmetic of the weights:
 
 ```python
 >>> from morrigan import Operations
@@ -439,7 +440,10 @@ TriLM 1.1B. With 2, `read_safetensors` finds all 168, with 968,884,224 weights:
 ## What Morrigan promises, and what it does not
 
 - Every count is exact: whole numbers for bits and operations, Fractions for energy.
-  Floats are read at their exact value and never rounded.
+  Floats are read at their exact value and never rounded. A Decimal can be written
+  short and still take billions of digits, as `1E+999999999`: one whose value takes
+  more than 100,000 digits, its own and its exponent's, is refused with
+  `InvalidNumberError` rather than built.
 - A weight that is not exactly -1, 0 or 1 is refused with `NotTernaryError`, never
   rounded to the nearest one.
 - A matrix of floats counts as ternary weights only when you ask, and only if every
