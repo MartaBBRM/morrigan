@@ -353,6 +353,13 @@ class Tensor:
         Each scaled sum is multiplied by its scale and added to its output, which starts
         from zero: one multiplication and one addition for each, on top of the operations
         of the weights themselves.
+
+        Example:
+            >>> weights = Weights(plus=2, zeros=4, minus=2)
+            >>> # One scale for the whole tensor: one scaled sum for each of its 2 outputs.
+            >>> Tensor(weights, outputs=2, scaled_sums=2).scale_operations()
+            Operations(additions=2, subtractions=0, multiplications=2, skipped=0, lookups=0)
+
         """
         return Operations(
             additions=self.scaled_sums,
