@@ -1,9 +1,13 @@
 import io
+import os
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import morrigan._files
-from morrigan._files import pieces, tally
+from morrigan import InvalidFileError
+from morrigan._files import opened, pieces, tally
 
 
 @pytest.mark.parametrize(
@@ -69,3 +73,35 @@ def test_reads_whole_pieces_from_a_file_that_gives_fewer_bytes_than_asked(
 
     assert [len(piece) for piece in read] == [8, 8, 4]
     assert b"".join(read) == bytes(range(5, 25))
+
+
+@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
+@pytest.mark.parametrize("changed", ["st_size", "st_mtime_ns", "st_ctime_ns"])
+def test_refuses_a_file_found_changed_once_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    path = tmp_path / "model"
+    path.write_bytes(b"\x55")
+    real_fstat = os.fstat
+    looks: list[SimpleNamespace] = []
+
+    def fstat(descriptor: int) -> SimpleNamespace:
+        # Every look after the first finds one thing changed, as a write would leave it.
+        found = real_fstat(descriptor)
+        look = SimpleNamespace(
+            st_mode=found.st_mode,
+            st_size=found.st_size,
+            st_mtime_ns=found.st_mtime_ns,
+            st_ctime_ns=found.st_ctime_ns,
+        )
+        if looks:
+            setattr(look, changed, getattr(look, changed) + 1)
+        looks.append(look)
+        return look
+
+    monkeypatch.setattr(os, "fstat", fstat)
+
+    with pytest.raises(InvalidFileError) as caught, opened(path):
+        pass
+
+    assert str(caught.value) == "the file changed while it was read"

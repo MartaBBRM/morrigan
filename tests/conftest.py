@@ -1,9 +1,13 @@
 import decimal
+import os
 import signal
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
+
+import morrigan._files
 
 
 @pytest.fixture
@@ -55,3 +59,21 @@ def no_hang() -> Iterator[None]:
     yield
     signal.alarm(0)
     signal.signal(signal.SIGALRM, before)
+
+
+@pytest.fixture
+def written_while_read(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path, bytes], None]:
+    """Write a file over, in place, as soon as the weights in it start to be read."""
+
+    def arrange(path: Path, content: bytes) -> None:
+        # Times long past, so that the write is sure to move them, however coarse the clock.
+        os.utime(path, ns=(0, 0))
+        read = morrigan._files.pieces  # noqa: SLF001
+
+        def pieces(*arguments: object) -> Iterator[bytes]:
+            path.write_bytes(content)
+            yield from read(*arguments)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(morrigan._files, "pieces", pieces)  # noqa: SLF001
+
+    return arrange

@@ -756,3 +756,17 @@ def test_refuses_data_that_belongs_to_no_tensor(
         read_safetensors(path)
 
     assert str(caught.value) == message
+
+
+@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
+def test_refuses_a_file_written_over_while_it_is_read(
+    tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
+) -> None:
+    path = _write(tmp_path / "model.safetensors", {"layer": _packed([1, 4], 0, 4)}, b"\x55" * 4)
+    # The same header, and weights that are all 1 where they were all 0.
+    written_while_read(path, path.read_bytes()[:-4] + b"\xaa" * 4)
+
+    with pytest.raises(InvalidFileError) as caught:
+        read_safetensors(path)
+
+    assert str(caught.value) == "the file changed while it was read"

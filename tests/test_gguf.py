@@ -2,7 +2,7 @@ import os
 import struct
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -1110,3 +1110,14 @@ class TestFiles:
         monkeypatch.setattr(os, "fstat", longer)
 
         assert _refused(path) == "the file ended before tensor 'w' did"
+
+
+@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
+def test_refuses_a_file_written_over_while_it_is_read(
+    tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
+) -> None:
+    path = _write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))
+    # The same header, and four weights of 1 where there were four zeros.
+    written_while_read(path, _gguf(_ONE, _i2_s(b"\xaa")))
+
+    assert _refused(path) == "the file changed while it was read"
