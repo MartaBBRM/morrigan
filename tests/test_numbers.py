@@ -316,7 +316,13 @@ def test_reads_a_decimal_of_a_million_trailing_zeros_as_one_digit() -> None:
         (Decimal("-7E+3"), Fraction(-7000)),
         (Decimal("-0.000"), Fraction(0)),
     ],
-    ids=["a fraction", "a negative fraction", "a power of ten", "a negative power", "minus zero"],
+    ids=[
+        "a fraction",
+        "a negative fraction",
+        "seven thousand",
+        "minus seven thousand",
+        "minus zero",
+    ],
 )
 def test_reads_a_decimal_at_its_exact_value(value: Decimal, read: Fraction) -> None:
     assert exact(value, "value") == read
