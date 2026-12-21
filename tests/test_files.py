@@ -75,7 +75,6 @@ def test_reads_whole_pieces_from_a_file_that_gives_fewer_bytes_than_asked(
     assert b"".join(read) == bytes(range(5, 25))
 
 
-@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
 @pytest.mark.parametrize("changed", ["st_size", "st_mtime_ns", "st_ctime_ns"])
 def test_refuses_a_file_found_changed_once_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str

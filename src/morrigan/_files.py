@@ -34,8 +34,9 @@ _TWO_BITS = 0b11
 def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
     """Open a regular file for reading in binary, and give it with its size in bytes.
 
-    Anything else, such as a pipe, is refused with InvalidFileError. A path that cannot
-    be opened as a file at all raises the usual OSError.
+    Anything else, such as a pipe, is refused with InvalidFileError, and so is a file
+    found written to once the reading is done. A path that cannot be opened as a file at
+    all raises the usual OSError.
     """
     # open() keeps the file binary on every system; the opener only adds the flag.
     with open(path, "rb", opener=_without_waiting) as file:
@@ -44,6 +45,21 @@ def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
             msg = "the path does not lead to a regular file"
             raise InvalidFileError(msg)
         yield file, found.st_size
+        # Counts from a file written to while it was read would describe no version of it.
+        if _version(os.fstat(file.fileno())) != _version(found):
+            msg = "the file changed while it was read"
+            raise InvalidFileError(msg)
+
+
+def _version(found: os.stat_result) -> tuple[int, int, int]:
+    """Tell versions of a file apart by its size and the times of its last changes.
+
+    A write moves the time the data last changed, and the time the file last changed,
+    which nothing but the system sets: a program that puts the first back moves the
+    second. A write that keeps the size, in the same tick of a coarse clock as the last
+    change, can still go unseen, and on Windows the second time is when the file was made.
+    """
+    return found.st_size, found.st_mtime_ns, found.st_ctime_ns
 
 
 def _without_waiting(path: str, flags: int) -> int:

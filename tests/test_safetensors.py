@@ -758,7 +758,6 @@ def test_refuses_data_that_belongs_to_no_tensor(
     assert str(caught.value) == message
 
 
-@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
 def test_refuses_a_file_written_over_while_it_is_read(
     tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
 ) -> None:

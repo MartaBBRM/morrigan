@@ -1112,7 +1112,6 @@ class TestFiles:
         assert _refused(path) == "the file ended before tensor 'w' did"
 
 
-@pytest.mark.xfail(strict=True, raises=(AssertionError, pytest.fail.Exception))
 def test_refuses_a_file_written_over_while_it_is_read(
     tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
 ) -> None:
