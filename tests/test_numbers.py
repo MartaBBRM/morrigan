@@ -287,12 +287,7 @@ class _OddDecimal:
 
 @pytest.mark.parametrize(
     "parts",
-    [
-        pytest.param((0, (1,), "x"), marks=pytest.mark.xfail(strict=True, raises=ValueError)),
-        (0, (12,), 0),
-        (0, ("1",), 0),
-        (0, (1,), 2.0),
-    ],
+    [(0, (1,), "x"), (0, (12,), 0), (0, ("1",), 0), (0, (1,), 2.0)],
     ids=["an exponent of text", "a digit of 12", "a digit of text", "an exponent of float"],
 )
 def test_reads_a_decimal_with_odd_parts_as_any_other(parts: tuple[object, object, object]) -> None:
@@ -338,7 +333,6 @@ class _LyingRatio:
         return _Liar(1), 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 def test_reads_a_ratio_through_int_whatever_its_parts_say() -> None:
     with pytest.raises(NotTernaryError) as caught:
         Weights.of([_LyingRatio()])

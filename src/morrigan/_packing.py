@@ -104,7 +104,8 @@ class Packing:
         if self.bits < needed:
             msg = (
                 f"{amount(self.bits, 'bit')} cannot hold"
-                f" {amount(self.weights, 'ternary weight')}, which need at least {number(needed)}"
+                f" {amount(self.weights, 'ternary weight')},"
+                f" which {'needs' if self.weights == 1 else 'need'} at least {number(needed)}"
             )
             raise InvalidNumberError(msg)
 

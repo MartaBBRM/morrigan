@@ -11,7 +11,7 @@ from typing import Self
 from morrigan._errors import InvalidNumberError, NotTernaryError
 from morrigan._numbers import Number, exact, is_really, whole
 from morrigan._packing import Packing, least_bits
-from morrigan._words import amount, as_given, number
+from morrigan._words import amount, number, written
 
 _TERNARY = {Fraction(-1): -1, Fraction(0): 0, Fraction(1): 1}
 
@@ -63,7 +63,8 @@ class Operations:
         A lookup costs what you give for it, which these operations need only if they
         have lookups: its cost depends on where the table is kept, so it is never taken
         as zero. The costs are yours to give, in any unit; the result is in that unit,
-        exactly.
+        exactly. A Decimal whose value takes more than 100,000 digits, its own and its
+        exponent's, is refused with InvalidNumberError rather than built.
 
         Example:
             >>> ops = Operations(
@@ -116,6 +117,8 @@ class Weights:
         counts as 1, while 0.5 is refused. A NumPy array is taken once flattened with
         ``ravel()``: its rows are arrays, not numbers. Order does not matter, but every
         weight does, so a set or a mapping, which would merge or hide them, is refused.
+        A Decimal whose value takes more than 100,000 digits, its own and its exponent's,
+        is refused with InvalidNumberError rather than built.
 
         Example:
             >>> Weights.of([1, 0, -1, 0, 1, -1, 0, 0])
@@ -132,7 +135,7 @@ class Weights:
             read = exact(value, name)
             weight = _TERNARY.get(read)
             if weight is None:
-                msg = f"{name} is {as_given(value, read)}, not -1, 0 or 1"
+                msg = f"{name} is {written(value, read)}, not -1, 0 or 1"
                 raise NotTernaryError(msg)
             counts[weight] += 1
         return cls(plus=counts[1], zeros=counts[0], minus=counts[-1])
@@ -195,7 +198,8 @@ class Weights:
         When a model answers one input at a time and its weights do not fit in a cache,
         every weight comes from memory once for each input; inputs in a batch share one
         read. Give what reading one bit costs from that memory, in any unit; the result is
-        in that unit, exactly.
+        in that unit, exactly. A Decimal whose value takes more than 100,000 digits, its
+        own and its exponent's, is refused with InvalidNumberError rather than built.
 
         Example:
             >>> from morrigan import TWO_BITS
