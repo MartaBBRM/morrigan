@@ -786,10 +786,7 @@ def _replaced(path: Path) -> None:
     "change",
     [
         _written_over,
-        pytest.param(
-            _written_over_with_a_code_for_2,
-            marks=pytest.mark.xfail(strict=True, raises=(AssertionError, NotTernaryError)),
-        ),
+        _written_over_with_a_code_for_2,
         pytest.param(lambda path: path.chmod(0o600), marks=_POSIX_ONLY),
         pytest.param(_replaced, marks=_POSIX_ONLY),
         pytest.param(Path.unlink, marks=_POSIX_ONLY),

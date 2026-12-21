@@ -8,7 +8,7 @@ from collections import Counter
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, BinaryIO
 
-from morrigan._errors import InvalidFileError, NotTernaryError
+from morrigan._errors import InvalidFileError, MorriganError, NotTernaryError
 from morrigan._weights import Weights
 from morrigan._words import amount
 
@@ -44,12 +44,21 @@ def opened(path: str | os.PathLike[str]) -> Iterator[tuple[BinaryIO, int]]:
         if not stat.S_ISREG(found.st_mode):
             msg = "the path does not lead to a regular file"
             raise InvalidFileError(msg)
-        yield file, found.st_size
-        # Counts from a file written to while it was read would describe no version of it;
-        # see _version for the other changes refused with it.
-        if _version(os.fstat(file.fileno())) != _version(found):
-            msg = "the file changed while it was read"
-            raise InvalidFileError(msg)
+        # Counts from a file written to while it was read would describe no version of it,
+        # and nor would an error found in it; see _version for the changes refused.
+        try:
+            yield file, found.st_size
+        except MorriganError:
+            _refuse_if_changed(file, found)
+            raise
+        _refuse_if_changed(file, found)
+
+
+def _refuse_if_changed(file: BinaryIO, opened_as: os.stat_result) -> None:
+    """Refuse a file that is no longer the version that was opened."""
+    if _version(os.fstat(file.fileno())) != _version(opened_as):
+        msg = "the file changed while it was read"
+        raise InvalidFileError(msg)
 
 
 def _version(found: os.stat_result) -> tuple[int, int, int]:

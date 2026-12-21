@@ -1074,14 +1074,17 @@ class TestFiles:
     ) -> None:
         path = _write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))
         real_fstat = os.fstat
+        opened_as: list[os.stat_result] = []
 
-        def longer(descriptor: int) -> os.stat_result:
-            # The size measured when the file was opened, before it lost all but 10 bytes.
-            found = real_fstat(descriptor)
-            path.write_bytes(path.read_bytes()[:10])
-            return found
+        def stale(descriptor: int) -> os.stat_result:
+            # The file as it was opened, on every look, though it then lost all but 10
+            # bytes: the reading itself has to find it short.
+            if not opened_as:
+                opened_as.append(real_fstat(descriptor))
+                path.write_bytes(path.read_bytes()[:10])
+            return opened_as[0]
 
-        monkeypatch.setattr(os, "fstat", longer)
+        monkeypatch.setattr(os, "fstat", stale)
 
         assert _refused(path) == "the file ended inside its header"
 
@@ -1100,14 +1103,17 @@ class TestFiles:
     ) -> None:
         path = _write(tmp_path / "m.gguf", _gguf([tensor], data))
         real_fstat = os.fstat
+        opened_as: list[os.stat_result] = []
 
-        def longer(descriptor: int) -> os.stat_result:
-            # The size measured when the file was opened, before it lost its data.
-            found = real_fstat(descriptor)
-            path.write_bytes(path.read_bytes()[: -len(data)])
-            return found
+        def stale(descriptor: int) -> os.stat_result:
+            # The file as it was opened, on every look, though it then lost its data: the
+            # reading itself has to find it short.
+            if not opened_as:
+                opened_as.append(real_fstat(descriptor))
+                path.write_bytes(path.read_bytes()[: -len(data)])
+            return opened_as[0]
 
-        monkeypatch.setattr(os, "fstat", longer)
+        monkeypatch.setattr(os, "fstat", stale)
 
         assert _refused(path) == "the file ended before tensor 'w' did"
 
