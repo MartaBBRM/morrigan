@@ -758,18 +758,19 @@ def test_refuses_data_that_belongs_to_no_tensor(
     assert str(caught.value) == message
 
 
-# More bytes than Python reads ahead, so that bytes written while a file is read are read.
-_CHANGING = 1 << 14
+# Far more bytes than Python reads ahead (8 KiB, and 128 KiB from 3.14), so that bytes
+# written while the file is read are the ones read.
+_CHANGING = 1 << 20
 
 
-def _written_over(path: Path) -> None:
-    # The same header, and weights that are all 1 where they were all 0.
-    path.write_bytes(path.read_bytes()[:-_CHANGING] + b"\xaa" * _CHANGING)
+def _changing_file(tmp_path: Path) -> Path:
+    header = {"layer": _packed([1, _CHANGING], 0, _CHANGING)}
+    return _write(tmp_path / "model.safetensors", header, b"\x55" * _CHANGING)
 
 
-def _written_over_with_a_code_for_2(path: Path) -> None:
-    # Bytes refused as no weights, but it is the change that is to blame.
-    path.write_bytes(path.read_bytes()[:-_CHANGING] + b"\xff" * _CHANGING)
+def _written_over(path: Path, byte: bytes = b"\xaa") -> None:
+    # The same header, and every byte of weights written over: by default, all 1.
+    path.write_bytes(path.read_bytes()[:-_CHANGING] + byte * _CHANGING)
 
 
 def _replaced(path: Path) -> None:
@@ -786,23 +787,35 @@ def _replaced(path: Path) -> None:
     "change",
     [
         _written_over,
-        _written_over_with_a_code_for_2,
         pytest.param(lambda path: path.chmod(0o600), marks=_POSIX_ONLY),
         pytest.param(_replaced, marks=_POSIX_ONLY),
         pytest.param(Path.unlink, marks=_POSIX_ONLY),
     ],
-    ids=["written over", "written over with a code for 2", "permissions", "replaced", "removed"],
+    ids=["written over", "permissions", "replaced", "removed"],
 )
 def test_refuses_a_file_that_changes_while_it_is_read(
     tmp_path: Path,
     changed_while_read: Callable[[Path, Callable[[], object]], None],
     change: Callable[[Path], object],
 ) -> None:
-    header = {"layer": _packed([1, _CHANGING], 0, _CHANGING)}
-    path = _write(tmp_path / "model.safetensors", header, b"\x55" * _CHANGING)
+    path = _changing_file(tmp_path)
     changed_while_read(path, lambda: change(path))
 
     with pytest.raises(InvalidFileError) as caught:
         read_safetensors(path)
 
     assert str(caught.value) == "the file changed while it was read"
+
+
+def test_blames_the_change_rather_than_the_bytes_it_brought(
+    tmp_path: Path, changed_while_read: Callable[[Path, Callable[[], object]], None]
+) -> None:
+    path = _changing_file(tmp_path)
+    changed_while_read(path, lambda: _written_over(path, b"\xff"))
+
+    with pytest.raises(InvalidFileError) as caught:
+        read_safetensors(path)
+
+    assert str(caught.value) == "the file changed while it was read"
+    # The bytes written were read, and refused, before the change was found.
+    assert type(caught.value.__context__) is NotTernaryError
