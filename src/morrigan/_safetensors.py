@@ -82,11 +82,12 @@ def read_safetensors(path: str | os.PathLike[str], *, float_scales: int = 0) -> 
     need. Reading floats takes time, as each matrix is read until it shows it holds no
     ternary weights, so it is off by default.
 
-    A damaged or malformed file raises InvalidFileError, and a byte with the code for 2
-    raises NotTernaryError. The path must lead to a regular file, which can be read from
-    any place: a pipe is refused with InvalidFileError. A path that cannot be opened as a
-    file at all, such as a missing one, a folder or one without permission to read, raises
-    the usual OSError.
+    A damaged or malformed file raises InvalidFileError, as does a file written to while
+    it is read, as far as its size and times show, and a byte with the code for 2 raises
+    NotTernaryError. The path must lead to a regular file, which can be read from any
+    place: a pipe is refused with InvalidFileError. A path that cannot be opened as a file
+    at all, such as a missing one, a folder or one without permission to read, raises the
+    usual OSError.
 
     Example:
         >>> import json, struct, tempfile
