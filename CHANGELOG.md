@@ -6,6 +6,11 @@ Notable changes to morrigan. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The summary on PyPI names everything morrigan counts and the files it reads, as the
+  repository's description does.
+
 ## [0.1.0] - 2026-12-21
 
 First public release.

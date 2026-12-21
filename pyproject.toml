@@ -1,7 +1,7 @@
 [project]
 name = "morrigan"
 dynamic = ["version"]
-description = "Count exactly what ternary (-1, 0, +1) weights cost: bits, operations and energy."
+description = "Count exactly what ternary (-1, 0, +1) weights cost: bits, operations, energy, scales and lookup-table kernels, straight from safetensors and GGUF files."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Marta Błahuta" }]
@@ -11,7 +11,10 @@ keywords = [
     "1.58-bit",
     "balanced ternary",
     "base-3",
+    "bitnet",
+    "gguf",
     "quantization",
+    "safetensors",
     "ternary neural networks",
     "ternary weights",
     "trits",
