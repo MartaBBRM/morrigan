@@ -392,7 +392,10 @@ ik_llama.cpp, and PQ2_0 is 142 in the last two. But bitnet.cpp gives 42 to TL2, 
 in 2024 ik_llama.cpp gave 42 and then 142 to IQ2_TN, and 143 to IQ1_TN, ternary types it
 has since dropped. Morrigan reads such a tensor as the type its number has here: a large
 one is refused, as it takes a different number of bytes, but a small one can fit in the
-padding before the next tensor and is then counted in the wrong layout.
+padding before the next tensor and is then counted in the wrong layout. ik_llama.cpp
+also repacks the ternary types for its own kernels, as PQ2_0_R8 and PTQ1_0_R8: Morrigan
+does not read those, and leaves out a tensor of one, as it does any type it does not
+count.
 
 ## Weights stored as floats
 

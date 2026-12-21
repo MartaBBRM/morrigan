@@ -63,11 +63,14 @@ _SMALLEST_TENSOR = 8 + 4 + 4 + 8
 # ik_llama.cpp's; llama.cpp gave 36 to IQ4_NL_4_4 and has since taken it out of files.
 # Copies of ggml, and llama.cpp itself over time, give numbers from 37 on to different
 # types, so only these are counted, and the other meanings of their numbers are known.
-# As llama.cpp, PrismML's copy and ik_llama.cpp stood on 2026-12-18:
+# As llama.cpp, PrismML's copy and ik_llama.cpp stood on 2026-12-21:
 # - 42 is Q2_0 in all three, but TL2 in bitnet.cpp's copy, a ternary type whose bytes
 #   Morrigan does not read.
 # - 142 is PQ2_0 in PrismML's copy and in ik_llama.cpp.
 # - 143 is PTQ1_0 in all three; the type comes from PrismML.
+# - ik_llama.cpp also has these ternary types repacked for its own kernels, such as
+#   PQ2_0_R8 (160) and PTQ1_0_R8 (161): Morrigan does not read them, so a tensor of one
+#   is left out, like any other type it does not count.
 # In 2024, ik_llama.cpp numbered two ternary types of its own, since dropped
 # (ikawrakow/ik_llama.cpp#106, October): IQ2_TN, 256 weights in 66 bytes, first 41
 # (ikawrakow/ik_llama.cpp#13), then for a while 42, then 142 from September
