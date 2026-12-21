@@ -1,5 +1,6 @@
 """How morrigan reads a number: a subclass through its base type, a proxy through itself."""
 
+import sys
 from decimal import Decimal, DecimalTuple
 from fractions import Fraction
 from operator import index
@@ -8,6 +9,7 @@ from typing import Any
 import pytest
 
 from morrigan import InvalidNumberError, NotTernaryError, Operations, Weights
+from morrigan._numbers import exact
 
 
 class _Proxy:
@@ -297,27 +299,27 @@ def test_reads_a_decimal_with_odd_parts_as_any_other(parts: tuple[object, object
     assert str(caught.value) == "weight at position 0 must be a number, not _OddDecimal"
 
 
+# Built from its whole text, it took 23 s; from its one digit, no time. The alarm cannot
+# stop the building in C, but goes off once it is done and fails the test.
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGALRM")
+@pytest.mark.usefixtures("no_hang")
 def test_reads_a_decimal_of_a_million_trailing_zeros_as_one_digit() -> None:
-    # Building it from its whole text took 23 s; from its one digit, no time.
     assert Weights.of([Decimal("1." + "0" * 1_000_000)]) == Weights(plus=1, zeros=0, minus=0)
 
 
 @pytest.mark.parametrize(
     ("value", "read"),
     [
+        (Decimal("2.50"), Fraction(5, 2)),
         (Decimal("-2.50"), Fraction(-5, 2)),
+        (Decimal("7E+3"), Fraction(7000)),
         (Decimal("-7E+3"), Fraction(-7000)),
         (Decimal("-0.000"), Fraction(0)),
     ],
-    ids=["a negative fraction", "a negative exponent of ten", "a negative zero"],
+    ids=["a fraction", "a negative fraction", "a power of ten", "a negative power", "minus zero"],
 )
 def test_reads_a_decimal_at_its_exact_value(value: Decimal, read: Fraction) -> None:
-    operations = Operations(additions=1, subtractions=0, multiplications=0, skipped=0, lookups=0)
-
-    if read < 0:
-        with pytest.raises(InvalidNumberError):
-            operations.energy(add=value, multiply=0)
-    assert operations.energy(add=abs(value), multiply=0) == abs(read)
+    assert exact(value, "value") == read
 
 
 class _Liar(int):
