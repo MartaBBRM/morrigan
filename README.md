@@ -1,5 +1,7 @@
 # Morrigan
 
+[![DOI](https://zenodo.org/badge/github/1501996095.svg)](https://doi.org/10.5281/zenodo.25483725)
+
 Count exactly what ternary weights cost: bits, operations and energy.
 
 > Status: alpha. The API may still change before 1.0.
