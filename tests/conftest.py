@@ -1,5 +1,4 @@
 import decimal
-import os
 import signal
 import sys
 from collections.abc import Callable, Iterator
@@ -62,18 +61,34 @@ def no_hang() -> Iterator[None]:
 
 
 @pytest.fixture
-def written_while_read(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path, bytes], None]:
-    """Write a file over, in place, as soon as the weights in it start to be read."""
+def changed_while_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[Path, Callable[[], object]], None]:
+    """Make a change to a file as soon as the weights in it start to be read."""
 
-    def arrange(path: Path, content: bytes) -> None:
-        # Times long past, so that the write is sure to move them, however coarse the clock.
-        os.utime(path, ns=(0, 0))
+    def arrange(path: Path, change: Callable[[], object]) -> None:
+        _after_the_next_tick(path)
         read = morrigan._files.pieces  # noqa: SLF001
 
         def pieces(*arguments: object) -> Iterator[bytes]:
-            path.write_bytes(content)
+            change()
             yield from read(*arguments)  # type: ignore[arg-type]
 
         monkeypatch.setattr(morrigan._files, "pieces", pieces)  # noqa: SLF001
 
     return arrange
+
+
+def _after_the_next_tick(path: Path) -> None:
+    """Wait until the clock that stamps files has moved past the last change to `path`.
+
+    A file system stamps times from a clock that can tick every few milliseconds, so a
+    change in the same tick as the one before it leaves the times as they were. Past the
+    tick, any change is sure to move them.
+    """
+    stamp = path.with_name(path.name + ".tick")
+    changed = path.stat().st_ctime_ns
+    while True:
+        stamp.write_bytes(b"")
+        if stamp.stat().st_mtime_ns > changed:
+            return

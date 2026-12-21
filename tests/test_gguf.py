@@ -1113,10 +1113,10 @@ class TestFiles:
 
 
 def test_refuses_a_file_written_over_while_it_is_read(
-    tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
+    tmp_path: Path, changed_while_read: Callable[[Path, Callable[[], object]], None]
 ) -> None:
     path = _write(tmp_path / "m.gguf", _gguf(_ONE, _ONE_DATA))
     # The same header, and four weights of 1 where there were four zeros.
-    written_while_read(path, _gguf(_ONE, _i2_s(b"\xaa")))
+    changed_while_read(path, lambda: path.write_bytes(_gguf(_ONE, _i2_s(b"\xaa"))))
 
     assert _refused(path) == "the file changed while it was read"

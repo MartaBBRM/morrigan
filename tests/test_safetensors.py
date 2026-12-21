@@ -758,12 +758,39 @@ def test_refuses_data_that_belongs_to_no_tensor(
     assert str(caught.value) == message
 
 
-def test_refuses_a_file_written_over_while_it_is_read(
-    tmp_path: Path, written_while_read: Callable[[Path, bytes], None]
+def _written_over(path: Path) -> None:
+    # The same header, and weights that are all 1 where they were all 0.
+    path.write_bytes(path.read_bytes()[:-4] + b"\xaa" * 4)
+
+
+def _replaced(path: Path) -> None:
+    # As a download does: the same bytes written beside it, then put in its place.
+    fresh = path.with_name(path.name + ".new")
+    fresh.write_bytes(path.read_bytes())
+    fresh.replace(path)
+
+
+# Every change the system notes for the file is refused, not only a write: a file whose
+# permissions changed, or that was replaced or removed at its path, may have been read
+# whole, as one version, but it is no longer the file at that path.
+@pytest.mark.parametrize(
+    "change",
+    [
+        _written_over,
+        pytest.param(lambda path: path.chmod(0o600), marks=_POSIX_ONLY),
+        pytest.param(_replaced, marks=_POSIX_ONLY),
+        pytest.param(Path.unlink, marks=_POSIX_ONLY),
+    ],
+    ids=["written over", "permissions", "replaced", "removed"],
+)
+@pytest.mark.usefixtures("no_hang")
+def test_refuses_a_file_that_changes_while_it_is_read(
+    tmp_path: Path,
+    changed_while_read: Callable[[Path, Callable[[], object]], None],
+    change: Callable[[Path], object],
 ) -> None:
     path = _write(tmp_path / "model.safetensors", {"layer": _packed([1, 4], 0, 4)}, b"\x55" * 4)
-    # The same header, and weights that are all 1 where they were all 0.
-    written_while_read(path, path.read_bytes()[:-4] + b"\xaa" * 4)
+    changed_while_read(path, lambda: change(path))
 
     with pytest.raises(InvalidFileError) as caught:
         read_safetensors(path)
